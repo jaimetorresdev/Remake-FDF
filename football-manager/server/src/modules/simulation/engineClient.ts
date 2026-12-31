@@ -154,6 +154,7 @@ export interface EngineResult extends SimulationResult {
 }
 
 export interface EngineOptions {
+  requirePython?: boolean;
   knockout?: boolean;
   weatherCondition?: string;
   temperature?: number;
@@ -889,6 +890,7 @@ export async function simulateGame(
     }
   }
 
+  if (options.requirePython) throw new Error("Motor oficial Python no disponible");
   // R7: el fallback TS recibe las MISMAS palancas ambientales que el motor
   // Python (asistencia/estimulados/temperatura) — una jornada que mezcle
   // motores ya no diverge en silencio en esas variables.

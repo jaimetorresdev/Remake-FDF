@@ -1,7 +1,7 @@
 // ─── Game Service ─────────────────────────────────────────────────────────────
 // Owns the game clock, week advance, and match simulation triggering.
 import prisma from '../../db/prisma';
-import { beginOrResumeTick, completeTickRun, runTickStep } from '../../lib/tickIdempotency';
+import { beginOrResumeTick, atomicStep, guardedStep as runTickStep } from '../../lib/tickIdempotency';
 import { moneyToNumber } from '../../lib/roundMoney';
 import { Prisma } from '@prisma/client';
 import { simulateMatch, buildSquadStats, TacticInput, type MatchEventResult } from '../simulation/simulation.engine';
@@ -460,28 +460,22 @@ export const gameService = {
    * todavía no existen quedan como stubs explícitos para enchufarse en hitos
    * posteriores (H4–H6) sin tocar esta orquestación.
    */
-  async processTick() {
+  async processTick(dueOnly = false) {
     const state = await prisma.gameState.findFirst({ where: { isActive: true } });
     if (!state) throw new Error('No active game state');
 
     if (state.isLocked) {
-      const lockedAt = state.lockUpdatedAt ?? state.updatedAt;
-      const lockAgeMs = new Date().getTime() - lockedAt.getTime();
-      const staleMs = tickLockStaleMs();
-      if (lockAgeMs > staleMs) {
-        console.warn(`[tick] isLocked was stale (>${Math.round(staleMs / 60_000)} min), releasing automatically.`);
-        await prisma.gameState.update({
-          where: { id: state.id },
-          data: { isLocked: false, lockUpdatedAt: null },
-        });
-        state.isLocked = false;
-      }
+      if (Date.now() - (state.lockUpdatedAt ?? state.updatedAt).getTime() > tickLockStaleMs())
+        throw new Error('Bloqueo antiguo: verificar el proceso anterior antes de desbloquear');
+      return { skipped: true as const };
     }
+    const now = new Date();
+    if (dueOnly && (!state.nextTickAt || state.nextTickAt > now)) return { skipped: true as const };
 
     // Bloqueo atómico: si ya hay un tick en curso, no ejecutamos otro.
     const lock = await prisma.gameState.updateMany({
-      where: { id: state.id, isLocked: false },
-      data: { isLocked: true, lockUpdatedAt: new Date() },
+      where: { id: state.id, isActive: true, turn: state.turn, nextTickAt: state.nextTickAt, isLocked: false },
+      data: { isLocked: true, lockUpdatedAt: now },
     });
     if (lock.count === 0) {
       console.warn('[tick] processTick invocado con el estado ya bloqueado; se omite.');
@@ -499,7 +493,8 @@ export const gameService = {
       }
 
       const { runId: tickRunId, nextTurn, nextDate, skipCalendar } = tickBegin;
-      const prevInGameDate = tickBegin.prevInGameDate;
+      const prevInGameDate = tickBegin.prevInGameDate ?? state.prevInGameDate;
+      if (!prevInGameDate) throw new Error('Falta fecha previa para reanudar el turno');
 
       if (!skipCalendar) {
         // 1. Calendario: Miércoles > Viernes > Domingo.
@@ -514,7 +509,7 @@ export const gameService = {
               steps.push(`calendario:nueva-temporada:${newSeason.name}${retryNewSeason ? ':reintento' : ''}`);
             } catch (e) {
               console.error('Error generating new season:', e);
-              steps.push('calendario:nueva-temporada:ERROR');
+              throw e;
             }
           });
         }
@@ -534,33 +529,26 @@ export const gameService = {
 
       // 2. Entrenamientos (mejora de habilidades por entrenador). Stub → H4.
       await runTickStep(tickRunId, 'trainings', async () => { await stepTrainings(steps); });
-      await runTickStep(tickRunId, 'styleContinuity', async () => { await stepStyleContinuity(steps); });
-      await runTickStep(tickRunId, 'moraleDecay', async () => { await stepMoraleDecay(steps, nextDate, nextTurn); });
+      await atomicStep(tickRunId, 'styleContinuity', async (tx) => { await stepStyleContinuity(tx, steps); });
+      await atomicStep(tickRunId, 'moraleDecay', async (tx) => { await stepMoraleDecay(tx, steps, nextDate, nextTurn); });
 
       // 3. Forma / cansancio: recuperación por turno.
-      await runTickStep(tickRunId, 'healFitness', async () => {
-        await healFitness();
+      await atomicStep(tickRunId, 'healFitness', async (tx) => {
+        await healFitness(tx);
         steps.push('forma:ok');
       });
       await runTickStep(tickRunId, 'staffEffects', async () => { await stepStaffEffects(steps); });
 
       // 4. Jornadas programadas (N1-2: `TICK_PARALLEL_SHARDS=1` → simulateShardPhase por continente).
-      let adv: AdvanceWeekResult = {
-        week: state.week,
-        matchesSimulated: 0,
-        matchIds: [],
-        matchdaysSimulated: [],
-        competitionIncomesSettled: 0,
-        processingShards: [],
-      };
-      await runTickStep(tickRunId, 'matches', async () => {
+      const adv = await runTickStep<AdvanceWeekResult>(tickRunId, 'matches', async () => {
+        let adv: AdvanceWeekResult;
         const parallelShards = process.env.TICK_PARALLEL_SHARDS === '1';
         if (parallelShards) {
           const distinct = await listDistinctProcessingShards(state.seasonId);
           if (distinct.length > 1) {
             const tickSettings = await masterService.getSettings();
             const day = nextDate.getUTCDay();
-            const phases = await Promise.all(
+            const settled = await Promise.allSettled(
               distinct.map((shard) => simulateShardPhase({
                 seasonId: state.seasonId,
                 inGameDay: day,
@@ -569,6 +557,10 @@ export const gameService = {
                 settings: tickSettings,
               })),
             );
+            const phases = settled.map(item => {
+              if (item.status === 'rejected') throw item.reason;
+              return item.value;
+            });
             adv = await consolidateShardResults(state, state.week + 1, phases, distinct);
           } else {
             adv = await this.advanceWeek();
@@ -581,10 +573,11 @@ export const gameService = {
         steps.push(`amistosos:${friendlies.played}:ingresos:${friendlies.incomePaid}`);
         if (adv.processingShards.length > 0) steps.push(`shards:${adv.processingShards.join(',')}`);
         steps.push(`premios-competicion:${adv.competitionIncomesSettled ?? 0}`);
+        return adv;
       });
 
       await runTickStep(tickRunId, 'playerProgression', async () => {
-        await stepPlayerProgression(steps, adv.matchesSimulated > 0, nextDate, nextTurn, state.inGameDate);
+        await stepPlayerProgression(steps, adv.matchesSimulated > 0, nextDate, nextTurn, prevInGameDate);
       });
       if (adv.matchIds.length > 0) {
         await runTickStep(tickRunId, 'narrative', async () => { await stepNarrative(steps, adv.matchIds); });
@@ -613,10 +606,10 @@ export const gameService = {
       await runTickStep(tickRunId, 'jobMarket', async () => { await stepJobMarket(steps); });
       await runTickStep(tickRunId, 'finances', async () => { await stepFinances(steps); });
       await runTickStep(tickRunId, 'academy', async () => { await stepAcademy(steps); });
-      await runTickStep(tickRunId, 'stadium', async () => { await stepStadium(steps, state.inGameDate, nextDate); });
-      await runTickStep(tickRunId, 'fans', async () => { await stepFans(steps, state.inGameDate, nextDate); });
+      await runTickStep(tickRunId, 'stadium', async () => { await stepStadium(steps, prevInGameDate, nextDate); });
+      await runTickStep(tickRunId, 'fans', async () => { await stepFans(steps, prevInGameDate, nextDate); });
       await runTickStep(tickRunId, 'februaryMotivation', async () => {
-        await stepFebruaryMotivation(steps, state.inGameDate, nextDate, nextTurn);
+        await stepFebruaryMotivation(steps, prevInGameDate, nextDate, nextTurn);
       });
       await runTickStep(tickRunId, 'injuriesSanctions', async () => {
         await stepInjuriesSanctions(steps, adv.matchesSimulated > 0, adv.matchIds);
@@ -624,7 +617,7 @@ export const gameService = {
       await runTickStep(tickRunId, 'scouting', async () => { await stepScouting(steps); });
       await runTickStep(tickRunId, 'shareValues', async () => { await stepShareValues(steps, nextDate, nextTurn); });
       await runTickStep(tickRunId, 'notifications', async () => { await stepNotifications(steps); });
-      await runTickStep(tickRunId, 'records', async () => { await stepRecords(steps, nextTurn, state.inGameDate); });
+      await runTickStep(tickRunId, 'records', async () => { await stepRecords(steps, nextTurn, prevInGameDate); });
       await runTickStep(tickRunId, 'dbCleanup', async () => { await stepDbCleanup(steps, nextDate); });
       await runTickStep(tickRunId, 'milestones', async () => {
         try {
@@ -638,7 +631,16 @@ export const gameService = {
 
       steps.push(`turno:${nextTurn}`);
       await runTickStep(tickRunId, 'tickZeroCache', async () => { await stepTickZeroCache(steps); });
-      await completeTickRun(tickRunId);
+      const settings = await masterService.getSettings();
+      const scheduledFrom = dueOnly && state.nextTickAt ? state.nextTickAt : new Date();
+      await prisma.$transaction(async tx => {
+        await tx.tickRun.update({ where: { id: tickRunId }, data: { status: 'completed', finishedAt: new Date() } });
+        const saved = await tx.gameState.updateMany({
+          where: { id: state.id, isLocked: true, lockUpdatedAt: now },
+          data: { nextTickAt: computeNextTick(scheduledFrom, settings.turnHours) },
+        });
+        if (saved.count !== 1) throw new Error('El turno ha perdido su reserva');
+      });
 
       const finalState = await prisma.gameState.findUnique({
         where: { id: state.id },
@@ -659,18 +661,10 @@ export const gameService = {
 
       return { turn: nextTurn, inGameDate: nextDate, steps };
     } finally {
-      // P2 #120: liberar el lock LO PRIMERO — si getSettings lanzara, antes el
-      // lock quedaba cogido hasta el auto-release de 30 min.
-      await prisma.gameState.update({ where: { id: state.id }, data: { isLocked: false, lockUpdatedAt: null } });
-      try {
-        const settings = await masterService.getSettings();
-        await prisma.gameState.update({
-          where: { id: state.id },
-          data: { nextTickAt: computeNextTick(new Date(), settings.turnHours) },
-        });
-      } catch (err) {
-        console.error('[tick] no se pudo fijar nextTickAt (lock ya liberado):', err);
-      }
+      await prisma.gameState.updateMany({
+        where: { id: state.id, isLocked: true, lockUpdatedAt: now },
+        data: { isLocked: false, lockUpdatedAt: null },
+      });
     }
   },
 
@@ -1199,9 +1193,7 @@ async function simulateShardPhase(params: {
     // y a motor TS: nunca pierde partidos). Misma semilla por partido (id×1337)
     // ⇒ resultados bit a bit idénticos al bucle anterior; la persistencia se
     // ejecuta en el MISMO orden secuencial de siempre.
-    // P1 #104: captura POR PARTIDO — un partido corrupto (datos rotos, fallo de
-    // preparación o de persistencia) ya no aborta el turno entero; se loguea y
-    // queda 'scheduled' para reintentarse (misma semilla → mismo resultado).
+    // Rechazar jornadas incompletas antes de publicar el turno.
     // P1 #105: preparación EN PARALELO — con el motor caído, los timeouts de
     // requestLineup de los NPC se solapan en vez de sumarse en serie (antes
     // ~17 min con 100 partidos, rozando el auto-release del lock).
@@ -1209,11 +1201,12 @@ async function simulateShardPhase(params: {
       try {
         return await prepareMatchSimulation(match.id);
       } catch (err) {
-        console.error(`[tick] error preparando el partido ${match.id} (continúa la jornada):`, err);
+        console.error(`[tick] error preparando el partido ${match.id}:`, err);
         return null;
       }
     }));
     const preps: PreparedSimulation[] = prepResults.filter((p): p is PreparedSimulation => p != null);
+    if (preps.length !== currentMatchday.matches.length) throw new Error("Jornada incompleta al preparar partidos");
     const batchResults = await simulateGamesBatch(preps.map(p => ({
       id: String(p.matchId),
       homeRoster: p.homeRoster,
@@ -1221,17 +1214,13 @@ async function simulateShardPhase(params: {
       homeTactic: p.homeTactic,
       awayTactic: p.awayTactic,
       seed: p.seed,
-      options: p.engineOptions,
+      options: { ...p.engineOptions, requirePython: true },
     })));
     for (const prep of preps) {
-      try {
-        const result = batchResults.get(String(prep.matchId));
-        if (!result) throw new Error(`Batch sin resultado para el partido ${prep.matchId}`);
-        await persistMatchResult(prep, result);
-        simulated.push(prep.matchId);
-      } catch (err) {
-        console.error(`[tick] error persistiendo el partido ${prep.matchId} (continúa la jornada):`, err);
-      }
+      const result = batchResults.get(String(prep.matchId));
+      if (!result) throw new Error(`Batch sin resultado para el partido ${prep.matchId}`);
+      await persistMatchResult(prep, result);
+      simulated.push(prep.matchId);
     }
 
     if (await isMatchdayFullyPlayed(currentMatchday.id)) {
@@ -1447,12 +1436,12 @@ async function refreshMatchdayScalingMetadata(competition: ScalingCompetition, m
 /** Simula y persiste UN partido (compone prepare + simulate + persist). */
 async function simulateAndSave(matchId: number, options: SimulateMatchOptions = {}) {
   const prep = await prepareMatchSimulation(matchId, options);
-  // Motor Python por jugador (ENGINE_URL) con fallback automático al motor TS.
+  // El partido oficial exige el motor Python por jugador.
   const result = await simulateGame(
     prep.homeRoster, prep.awayRoster,
     prep.homeTactic, prep.awayTactic,
     prep.seed,
-    prep.engineOptions,
+    { ...prep.engineOptions, requirePython: !prep.auditOnly },
   );
   return persistMatchResult(prep, result);
 }
@@ -2669,8 +2658,8 @@ async function stepPlayerProgression(
   steps.push(`progresion:jugadores:${updated}:forma-baja:${lowFitnessLosses}:cantera:${youth.promoted}:liberados:${youth.releasedYouth}:edad:${youth.aged}:veteranos:${youth.retired}:revaluados:${revalued.players}:salarios:${revalued.salariesAdjusted}`);
 }
 
-async function healFitness() {
-  await prisma.$executeRaw`
+async function healFitness(tx: Prisma.TransactionClient) {
+  await tx.$executeRaw`
     UPDATE "Player"
     SET
       fitness = CASE
@@ -2709,12 +2698,12 @@ async function applyLowFitnessSkillLoss(turn: number): Promise<number> {
   `;
 }
 
-async function stepMoraleDecay(steps: string[], inGameDate: Date, currentTurn: number) {
+async function stepMoraleDecay(tx: Prisma.TransactionClient, steps: string[], inGameDate: Date, currentTurn: number) {
   if (!shouldDecayMorale(inGameDate)) {
     steps.push('moral:pausa-estacional');
     return;
   }
-  const affected = await prisma.$executeRaw`
+  const affected = await tx.$executeRaw`
     UPDATE "Player" SET morale = GREATEST(0, morale - 1)
     WHERE "clubId" IS NOT NULL
       AND morale > 0
@@ -2724,8 +2713,8 @@ async function stepMoraleDecay(steps: string[], inGameDate: Date, currentTurn: n
   steps.push(`moral:decay:${affected}`);
 }
 
-async function stepStyleContinuity(steps: string[]) {
-  const affected = await prisma.$executeRaw`
+async function stepStyleContinuity(tx: Prisma.TransactionClient, steps: string[]) {
+  const affected = await tx.$executeRaw`
     UPDATE "Club" AS c
     SET
       "offensiveStyleContinuity" = CASE

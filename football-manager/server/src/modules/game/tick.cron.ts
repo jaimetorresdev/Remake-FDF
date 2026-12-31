@@ -23,7 +23,7 @@ export function initCron(log?: FastifyBaseLogger) {
     return;
   }
 
-  const runTick = async (slot: 'T1' | 'T2') => {
+  const runTick = async (slot: string) => {
     const started = Date.now();
     try {
       // Z3 · 7.3: con TICK_QUEUE=on el cron interno ENCOLA en el pipeline
@@ -67,7 +67,7 @@ export function initCron(log?: FastifyBaseLogger) {
     }
     activeCrons = crons;
     tasks = crons.map((expr, index) => {
-      return cron.schedule(expr, () => runTick(index === 0 ? 'T1' : 'T2'), {
+      return cron.schedule(expr, () => runTick('T' + (index + 1)), {
         timezone: process.env.TZ || 'Europe/Madrid',
         noOverlap: true,
       });

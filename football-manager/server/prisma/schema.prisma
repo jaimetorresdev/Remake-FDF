@@ -1950,6 +1950,7 @@ model TickRun {
 }
 
 model TickStep {
+  resultJson String?  // resumen de jornada para reanudar pasos dependientes
   id        Int      @id @default(autoincrement())
   tickRunId Int
   tickRun   TickRun  @relation(fields: [tickRunId], references: [id], onDelete: Cascade)

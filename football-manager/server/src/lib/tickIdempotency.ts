@@ -73,7 +73,36 @@ export async function beginOrResumeTick(state: GameStateSlice): Promise<TickBegi
   };
 }
 
-/** Ejecuta un paso aditivo solo si aún no consta en `TickStep`. */
+// Pasos compuestos: si hay una interrupción desconocemos qué efectos se
+// confirmaron. Bloquear la repetición hasta conciliar el paso.
+export async function guardedStep<T>(runId: number, step: string, fn: () => Promise<T>): Promise<T> {
+  const where = { tickRunId_step: { tickRunId: runId, step } };
+  const existing = await prisma.tickStep.findUnique({ where });
+  if (existing) {
+    if (existing.status !== 'done' || (step === 'matches' && !existing.resultJson))
+      throw new Error('Revisar paso interrumpido: ' + runId + '/' + step);
+    return existing.resultJson ? JSON.parse(existing.resultJson) : undefined as T;
+  }
+  await prisma.tickStep.create({ data: { tickRunId: runId, step, status: 'started' } });
+  const result = await fn();
+  await prisma.tickStep.update({ where, data: {
+    status: 'done', resultJson: result === undefined ? null : JSON.stringify(result),
+  } });
+  return result;
+}
+
+import type { Prisma } from '@prisma/client';
+export async function atomicStep(runId: number, step: string, fn: (tx: Prisma.TransactionClient) => Promise<void>) {
+  await prisma.$transaction(async tx => {
+    const inserted = await tx.tickStep.createMany({
+      data: [{ tickRunId: runId, step, status: 'done' }], skipDuplicates: true,
+    });
+    if (inserted.count) return fn(tx);
+    const previous = await tx.tickStep.findUnique({where: {tickRunId_step: {tickRunId: runId, step}}});
+    if (previous?.status !== 'done') throw new Error('Revisar paso ' + step);
+  });
+}
+
 export async function runTickStep(runId: number, step: string, fn: () => Promise<void>) {
   const existing = await prisma.tickStep.findUnique({
     where: { tickRunId_step: { tickRunId: runId, step } },
