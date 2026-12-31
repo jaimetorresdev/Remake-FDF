@@ -76,6 +76,20 @@ jobs:
           node tests/mobile-real.mjs
         timeout-minutes: 2
 
+  match-engine:
+    name: Python — sustituciones y táctica
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: football-manager/engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "pytest>=8,<9"
+      - run: python -m pytest -q tests/test_subs_logic.py tests/test_formation_bonus.py tests/test_lanes_chain.py
+
   mobile:
     name: Expo Android + iOS
     runs-on: ubuntu-24.04
