@@ -70,6 +70,26 @@ jobs:
       - run: npm run build
       - name: Tests
         run: npm test --if-present
+      - name: Mobile HTTP integration
+        run: |
+          node tests/mobile-session.mjs
+          node tests/mobile-real.mjs
+        timeout-minutes: 2
+
+  mobile:
+    name: Expo Android + iOS
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: futgenesis-mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --no-audit --no-fund
+      - run: npx expo export --platform android --output-dir dist-android
+      - run: npx expo export --platform ios --output-dir dist-ios
 
   e2e:
     name: E2E — Playwright smoke
