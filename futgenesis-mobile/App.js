@@ -58,7 +58,7 @@ function Manager() {
       if(user.manager?.clubId) {
         const updated=await api.team(token);
         setTeam(updated);
-        if(action?.starters) setNotice('Once guardado y actualizado.');
+        if(action?.starters) setNotice(action.plan?'Once y plan de partido guardados.':'Once guardado y actualizado.');
       }
       setClubs([]);
       if(!user.manager?.clubId) setClubs(await api.clubs(token));
@@ -68,8 +68,8 @@ function Manager() {
       if(action?.starters) setTeam(null);
       setError(action?.starters && e.status!==401 ? ({
         403:'El club asignado ha cambiado. Actualiza el perfil.',
-        409:'Turno en curso o alineación modificada. Actualiza el equipo.',
-        422:'Once no disponible. Actualiza la plantilla.'
+        409:'Turno en curso o plan modificado. Actualiza el equipo.',
+        422:'Revisa titulares y cambios. Actualiza la plantilla.'
       })[e.status]||'Guardado sin confirmar. Actualiza el equipo antes de repetir.' : !origin?'Falta configurar EXPO_PUBLIC_API_ORIGIN.':({
         400:'Revisa los campos. La contraseña de registro requiere 8 caracteres.',
         401:'Vuelve a iniciar sesión y comprueba tus datos.',

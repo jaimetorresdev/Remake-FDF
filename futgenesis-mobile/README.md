@@ -8,3 +8,6 @@ El servidor necesita temporada activa, liga y clubes libres con clasificación. 
 
 ## Equipo
 Club muestra caja, aficionados, próximo turno en hora local y siguiente jornada de liga. Plantilla permite filtrar por posición. En Once desmarca un titular antes de sustituirlo. Guardar exige un portero y diez jugadores de campo disponibles. Actualizar o salir descarta cambios locales. El servidor rechaza cambios si el turno ha avanzado, está en ejecución o el once anterior ha cambiado. La elección es general y no sustituye instrucciones específicas de partido ni el modo vacaciones.
+
+## Pizarra
+La pestaña Pizarra muestra la próxima jornada de liga. La distribución es una vista orientativa por posición, sin asignación individual de huecos. Guarda el once general y los ajustes de ese encuentro en una transacción. Las sustituciones admiten hasta tres parejas distintas de jugadores, sin intercambiar portero por jugador de campo. Si el partido contiene instrucciones avanzadas, el editor conserva el texto original. Cambiar después el once en otra pantalla puede invalidar una sustitución. Revisa el plan antes del turno. El modo vacaciones puede delegar decisiones al asistente.

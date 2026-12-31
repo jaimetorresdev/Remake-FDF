@@ -1,8 +1,10 @@
 import React, {useState} from 'react';
 import {View,Text,Pressable,StyleSheet} from 'react-native';
 
+import Board from './Board';
 export default function Team({data,busy,save}) {
   const {game,club,players,match}=data;
+  const [plan,setPlan]=useState(match?.plan);
   const previous=players.filter(p=>p.isStarter).map(p=>p.id);
   const [ids,setIds]=useState(previous);
   const [tab,setTab]=useState('Club');
@@ -17,8 +19,11 @@ export default function Team({data,busy,save}) {
       <Text style={s.label}>{item}</Text>
     </Pressable>)}</View>;
   return <>
-    {options(['Club','Plantilla','Once'],tab,setTab)}
-    {tab==='Club'?<>
+    {options(['Club','Plantilla','Once','Pizarra'],tab,setTab)}
+    {tab==='Pizarra'?(match?<Board match={match} plan={plan} setPlan={setPlan} chosen={chosen}
+      players={players} valid={valid} busy={busy||game.isLocked}
+      save={()=>save({clubId:club.id,gameId:game.id,turn:game.turn,previous,starters:ids,plan})}/>:
+      <Text style={s.label}>Sin partido de liga programado.</Text>):tab==='Club'?<>
       <View style={s.card}>
         <Text style={s.kicker}>SEMANA {game.seasonWeek}   ·   TURNO {game.turn}</Text>
         <Text style={s.big}>{club.city}</Text>

@@ -1,13 +1,45 @@
 import type { FastifyInstance } from 'fastify';
-import type { Prisma } from '@prisma/client';
+import { createHash } from 'node:crypto';
+import type { Prisma, Match } from '@prisma/client';
 import { z } from 'zod';
 import prisma from '../../db/prisma';
 import { authenticate } from '../../middleware/auth';
 import { isPlayerEligible } from '../simulation/engineClient';
 
 const id = z.number().int().positive().max(2147483647);
+const level = z.number().int().min(0).max(100);
+const minute = z.number().int().min(1).max(90);
+const changes = z.array(z.object({
+  fromMin:minute, toMin:minute, condition:z.enum(['any','winning','drawing','losing']),
+  outId:id, inId:id,
+}).strict().refine(r=>r.fromMin<=r.toMin)).max(3);
+const formations = ['4-4-2','4-3-3','4-2-3-1','3-5-2','3-4-3','5-3-2','5-4-1','4-5-1','4-1-2-1-2'] as const;
+const plan = z.object({
+  matchId:id, revision:z.string().length(64), formation:z.enum(formations),
+  pressing:level, tempo:level, width:level, construction:level, destruction:level,
+  subs:changes.nullable(),
+}).strict();
+
+function ownPlan(match:Match, home:boolean) {
+  const values = home ? {
+    formation:match.homeFormation, pressing:match.homePressing, tempo:match.homeTempo,
+    width:match.homeWidth, construction:match.homeConstruction, destruction:match.homeDestruction,
+  } : {
+    formation:match.awayFormation, pressing:match.awayPressing, tempo:match.awayTempo,
+    width:match.awayWidth, construction:match.awayConstruction, destruction:match.awayDestruction,
+  };
+  const raw = home ? match.homeSubsLogic : match.awaySubsLogic;
+  let subs: z.infer<typeof changes> | null = null;
+  try {
+    const parsed=changes.safeParse(JSON.parse(raw ?? '[]'));
+    if(parsed.success) subs=parsed.data;
+  } catch { /* Conservar reglas anteriores sin reinterpretarlas. */ }
+  const revision=createHash('sha256').update(JSON.stringify([match.id,home,values,raw])).digest('hex');
+  return {...values,matchId:match.id,revision,subs};
+}
+
 const selection = z.object({
-  clubId: id, gameId: id, turn: id, previous: z.array(id).max(500),
+  plan:plan.optional(), clubId: id, gameId: id, turn: id, previous: z.array(id).max(500),
   starters: z.array(id).length(11).refine(ids => new Set(ids).size === 11),
 }).strict();
 
@@ -45,10 +77,13 @@ export async function mobileRoutes(app: FastifyInstance) {
         where:{status:'scheduled',OR:[{homeClubId:club.id},{awayClubId:club.id}],
           matchday:{competition:{seasonId:game.seasonId,type:'league'}}},
         orderBy:[{matchday:{number:'asc'}},{id:'asc'}],
-        select:{homeClub:{select:{id:true,name:true}},awayClub:{select:{name:true}},
+        include:{homeClub:{select:{id:true,name:true}},awayClub:{select:{name:true}},
           matchday:{select:{number:true,competition:{select:{name:true}}}}},
       });
-      return { club,game,match,players:await squad(tx,club.id,game.inGameDate) };
+      return { club,game,match:match && {
+        homeClub:match.homeClub,awayClub:match.awayClub,matchday:match.matchday,
+        plan:ownPlan(match,match.homeClubId===club.id),formations,
+      },players:await squad(tx,club.id,game.inGameDate) };
     },{isolationLevel:'RepeatableRead'});
     if (data===null) return reply.code(403).send({error:'Sin club'});
     if (!data) return reply.code(503).send({error:'Sin temporada activa'});
@@ -75,6 +110,37 @@ export async function mobileRoutes(app: FastifyInstance) {
       if (players.filter(p=>p.isStarter).map(p=>p.id).join() !== previous.join()) return 409;
       const chosen = players.filter(p=>starters.includes(p.id));
       if (chosen.length!==11 || chosen.some(p=>p.unavailable) || chosen.filter(p=>p.keeper).length!==1) return 422;
+      const tactic=parsed.data.plan;
+      if(tactic) {
+        await tx.$queryRaw`SELECT id FROM "Match" WHERE id=${tactic.matchId} FOR UPDATE`;
+        const match=await tx.match.findFirst({where:{id:tactic.matchId,status:'scheduled',
+          OR:[{homeClubId:clubId},{awayClubId:clubId}],
+          matchday:{competition:{type:'league',season:{gameStates:{some:{id:gameId}}}}}}});
+        if(!match) return 409;
+        const home=match.homeClubId===clubId;
+        const current=ownPlan(match,home);
+        if(tactic.revision!==current.revision) return 409;
+        if((current.subs===null)!==(tactic.subs===null)) return 422;
+        const used=new Set<number>();
+        for(const rule of tactic.subs??[]) {
+          const off=chosen.find(p=>p.id===rule.outId);
+          const on=players.find(p=>p.id===rule.inId);
+          if(!off || !on || on.unavailable || starters.includes(on.id) || off.keeper!==on.keeper ||
+            used.has(off.id) || used.has(on.id)) return 422;
+          used.add(off.id);
+          used.add(on.id);
+        }
+        const {formation,pressing,tempo,width,construction,destruction,subs}=tactic;
+        await tx.match.update({where:{id:match.id},data:home?{
+          homeFormation:formation,homePressing:pressing,homeTempo:tempo,homeWidth:width,
+          homeConstruction:construction,homeDestruction:destruction,
+          ...(subs===null?{}:{homeSubsLogic:JSON.stringify(subs)}),
+        }:{
+          awayFormation:formation,awayPressing:pressing,awayTempo:tempo,awayWidth:width,
+          awayConstruction:construction,awayDestruction:destruction,
+          ...(subs===null?{}:{awaySubsLogic:JSON.stringify(subs)}),
+        }});
+      }
       await tx.player.updateMany({where:{clubId,isStarter:true,id:{notIn:starters}},data:{isStarter:false}});
       await tx.player.updateMany({where:{clubId,id:{in:starters}},data:{isStarter:true}});
       return 200;
