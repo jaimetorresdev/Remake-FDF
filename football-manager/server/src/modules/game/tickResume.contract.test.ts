@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   createRun: vi.fn(),
   findStep: vi.fn(),
   createStep: vi.fn(),
+  updateStep: vi.fn(),
   updateRun: vi.fn(),
 }));
 
@@ -20,6 +21,7 @@ vi.mock('../../db/prisma', () => ({
     tickStep: {
       findUnique: mocks.findStep,
       create: mocks.createStep,
+      update: mocks.updateStep,
     },
   },
 }));
@@ -48,9 +50,9 @@ describe('TickRun/TickStep — reanudación tras crash', () => {
 
   it('salta pasos ya confirmados y ejecuta únicamente el siguiente tras el crash', async () => {
     const first = vi.fn().mockResolvedValue(undefined);
-    const second = vi.fn().mockResolvedValue(undefined);
+    const second = vi.fn().mockResolvedValue({ matchIds: [42] });
     mocks.findStep
-      .mockResolvedValueOnce({ id: 1, tickRunId: 9, step: 'finances' })
+      .mockResolvedValueOnce({ id: 1, tickRunId: 9, step: 'finances', status: 'done' })
       .mockResolvedValueOnce(null);
     mocks.createStep.mockResolvedValue({ id: 2 });
 
@@ -60,7 +62,11 @@ describe('TickRun/TickStep — reanudación tras crash', () => {
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
     expect(mocks.createStep).toHaveBeenCalledWith({
-      data: { tickRunId: 9, step: 'matches', status: 'done' },
+      data: { tickRunId: 9, step: 'matches', status: 'started' },
+    });
+    expect(mocks.updateStep).toHaveBeenCalledWith({
+      where: { tickRunId_step: { tickRunId: 9, step: 'matches' } },
+      data: { status: 'done', resultJson: JSON.stringify({ matchIds: [42] }) },
     });
   });
 });

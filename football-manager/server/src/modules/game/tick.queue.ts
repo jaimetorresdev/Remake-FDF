@@ -141,7 +141,7 @@ async function executeTick(job: TickJob): Promise<void> {
     getLog().info({ jobId: job.id }, 'Tick saltado: procesado de turnos en pausa por el admin');
     return; // se considera éxito: el admin pausó conscientemente
   }
-  await gameService.processTick();
+  await gameService.processTick(true);
 }
 
 /** Procesa UN job con lock, reintentos y DLQ. El job ya está en tick:processing. */

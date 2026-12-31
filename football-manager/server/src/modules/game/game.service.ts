@@ -446,10 +446,10 @@ export const gameService = {
   },
 
   /** Calcula y persiste el timestamp del próximo turno (siguiente cron T1/T2). */
-  async updateNextTickTime() {
+  async updateNextTickTime(preserveDue = false) {
     const settings = await masterService.getSettings();
     await prisma.gameState.updateMany({
-      where: { isActive: true },
+      where: { isActive: true, isLocked: false, ...(preserveDue ? { OR: [{ nextTickAt: null }, { nextTickAt: { gt: new Date() } }] } : {}) },
       data: { nextTickAt: computeNextTick(new Date(), settings.turnHours) },
     });
   },

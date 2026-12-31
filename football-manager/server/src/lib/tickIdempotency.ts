@@ -103,18 +103,8 @@ export async function atomicStep(runId: number, step: string, fn: (tx: Prisma.Tr
   });
 }
 
-export async function runTickStep(runId: number, step: string, fn: () => Promise<void>) {
-  const existing = await prisma.tickStep.findUnique({
-    where: { tickRunId_step: { tickRunId: runId, step } },
-  });
-  if (existing) return;
-  await fn();
-  try {
-    await prisma.tickStep.create({ data: { tickRunId: runId, step, status: 'done' } });
-  } catch (err: unknown) {
-    if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') return;
-    throw err;
-  }
+export async function runTickStep<T>(runId: number, step: string, fn: () => Promise<T>) {
+  return guardedStep(runId, step, fn);
 }
 
 export async function completeTickRun(runId: number) {

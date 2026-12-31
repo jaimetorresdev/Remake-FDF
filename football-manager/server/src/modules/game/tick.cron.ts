@@ -40,7 +40,7 @@ export function initCron(log?: FastifyBaseLogger) {
         return;
       }
       tickLog.info({ slot }, 'Automated tick started');
-      await gameService.processTick();
+      await gameService.processTick(true);
       tickLog.info({ slot, durationMs: Date.now() - started }, 'Automated tick completed');
     } catch (err) {
       tickLog.error({ slot, durationMs: Date.now() - started, err }, 'Automated tick failed');
@@ -74,7 +74,7 @@ export function initCron(log?: FastifyBaseLogger) {
     });
     tickLog.info({ crons, tz: process.env.TZ || 'Europe/Madrid' }, 'Tick cron scheduler refreshed');
 
-    gameService.updateNextTickTime().catch((err) => {
+    gameService.updateNextTickTime(true).catch((err) => {
       tickLog.warn({ err }, 'Could not set initial nextTickAt');
     });
   };
