@@ -16,6 +16,7 @@ try {
   await app.register(require('@fastify/jwt'), { secret: randomUUID() });
   await app.register(require('../dist/modules/auth/auth.routes').authRoutes, {prefix:'/api/auth'});
   await app.register(require('../dist/modules/onboarding/onboarding.routes').onboardingRoutes, {prefix:'/api/onboarding'});
+  await app.register(require('../dist/modules/mobile/mobile.routes').mobileRoutes, {prefix:'/api/mobile'});
   const addr = await app.listen({host:'127.0.0.1',port:0});
   const name = 'fg'+randomUUID().slice(0,8);
   const password = randomUUID();
@@ -39,6 +40,44 @@ try {
   assert.equal((await api.me(token)).manager.clubId,club.id);
   assert.equal(await db.managerContract.count({where:{clubId:club.id}}),1);
   console.log('OK sesión móvil HTTP, JWT, contratación y perfil persistido');
+  const state=await db.gameState.create({data:{seasonId:season.id}});
+  const rival=await db.club.create({data:{name:name+'B',shortName:'FC',city:'Monte',country:'ES'}});
+  const day=await db.matchday.create({data:{competitionId:league.id,number:1}});
+  await db.match.create({data:{homeClubId:club.id,awayClubId:rival.id,matchdayId:day.id}});
+  const player=(n)=>({clubId:club.id,name:'P'+n,nationality:'ES',age:23,
+    position:n<=2?'POR':'DEF',squadNumber:n,goalkeeping:n===1?98:35});
+  await db.player.createMany({data:[
+    ...Array.from({length:13},(_,i)=>player(i+1)),
+    {...player(14),suspendedMatches:1},
+    {...player(15),injuredUntil:new Date('2099-01-01')},
+    {...player(16),squadNumber:null},
+  ]});
+  const team=await api.team(token);
+  assert.equal(team.match.awayClub.name,rival.name);
+  const number=n=>team.players.find(p=>p.squadNumber===n).id;
+  const starters=Array.from({length:11},(_,i)=>number(i+2));
+  const body={clubId:club.id,turn:state.turn,gameId:state.id,previous:[],starters};
+  const save=patch=>api.saveLineup(token,{...body,...patch});
+  await assert.rejects(save({clubId:rival.id}),{status:403});
+  await assert.rejects(save({starters:starters.slice(1)}),{status:400});
+  await assert.rejects(save({starters:[starters[1],...starters.slice(1)]}),{status:400});
+  for(const n of [1,14,15,null]){
+    await assert.rejects(save({starters:[...starters.slice(0,-1),number(n)]}),{status:422});
+  }
+  await assert.rejects(save({starters:[number(13),...starters.slice(1)]}),{status:422});
+  await db.gameState.update({where:{id:state.id},data:{isLocked:true}});
+  await assert.rejects(save({}),{status:409});
+  await db.gameState.update({where:{id:state.id},data:{isLocked:false}});
+  const results=await Promise.allSettled([save({}),save({})]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(results.find(r=>r.status==='rejected').reason.status,409);
+  const saved=await api.team(token);
+  assert.deepEqual(saved.players.filter(p=>p.isStarter).map(p=>p.id),starters);
+  const {buildRoster}=require('../dist/modules/simulation/engineClient');
+  const raw=await db.player.findMany({where:{clubId:club.id}});
+  const xi=buildRoster(raw,undefined,state.inGameDate).filter(p=>p.isStarter).map(p=>Number(p.id));
+  assert.deepEqual(new Set(xi),new Set(starters));
+  console.log('OK panel, once, acceso, bajas, bloqueo, concurrencia y portero elegido');
 } finally {
   await app.close();
   await db.$disconnect();

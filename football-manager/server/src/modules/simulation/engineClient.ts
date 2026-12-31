@@ -224,7 +224,7 @@ export function buildRoster(
     ['PO', 'POR', 'GK'].includes(String(player.position ?? '').toUpperCase());
   const ranked = (items: Array<Record<string, unknown>>) =>
     [...items].sort((a, b) => playerScore(b) - playerScore(a) || Number(a.id ?? 0) - Number(b.id ?? 0));
-  const gk = ranked(eligible.filter(isGk))[0];
+  const gk = ranked(preferred.filter(isGk))[0] ?? ranked(eligible.filter(isGk))[0];
   const preferredOutfield = preferred.filter(player => !isGk(player));
   const preferredSet = new Set(preferredOutfield);
   const remainingOutfield = ranked(eligible.filter(player => !isGk(player) && !preferredSet.has(player)));

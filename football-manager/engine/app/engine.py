@@ -449,10 +449,10 @@ def _select_xi(players: list[Any]) -> list[Any]:
         return []
 
     # Un portero real disponible nunca puede caerse por el corte de los once.
-    # Si hay varios, juega el de mayor atributo de portería; el resto no ocupa
+    # Respetar al titular disponible. A igualdad se prioriza portería. El resto no ocupa
     # plazas de campo salvo que la plantilla no tenga diez jugadores de campo.
     gks = sorted([p for p in ordered if _pos(p) == "POR"],
-                 key=lambda p: (_attr(p, "goalkeeping"), _overall(p)),
+                 key=lambda p: (_truthy_starter(p), _attr(p, "goalkeeping"), _overall(p)),
                  reverse=True)
     outfield = [p for p in ordered if _pos(p) != "POR"]
     if gks and len(outfield) >= 10:

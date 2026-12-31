@@ -4,9 +4,12 @@ import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import * as vault from 'expo-secure-store';
 import {session} from './session.mjs';
 
+import Team from './Team';
 const origin = process.env.EXPO_PUBLIC_API_ORIGIN;
 const key = 'futgenesis.v1';
 function Manager() {
+  const [team,setTeam] = useState(null);
+  const [notice,setNotice] = useState("");
   const [profile,setProfile] = useState(null);
   const [clubs,setClubs] = useState([]);
   const [busy,setBusy] = useState(false);
@@ -23,11 +26,11 @@ function Manager() {
     <Text style={{fontWeight:'800',color:minor?'white':'#051e19'}}>{label}</Text></Pressable>;
   async function reset() {
     await vault.deleteItemAsync(key);
-    setForm({}); setProfile(null); setClubs([]);
+    setForm({}); setTeam(null); setProfile(null); setClubs([]);
   }
   async function run(action) {
     if(lock.current) return;
-    lock.current=true; setBusy(true); setError('');
+    lock.current=true; setNotice(""); setBusy(true); setError('');
     try {
       if(action==='logout') return await reset();
       if(!origin) throw Error('config');
@@ -48,14 +51,26 @@ function Manager() {
         await api.choose(token,action,(form.country||'').trim(),(form.personality||'').trim());
         setForm({});
       }
+      if(action?.starters) await api.saveLineup(token,action);
       const user=await api.me(token);
       setProfile(user);
+      setTeam(null);
+      if(user.manager?.clubId) {
+        const updated=await api.team(token);
+        setTeam(updated);
+        if(action?.starters) setNotice('Once guardado y actualizado.');
+      }
       setClubs([]);
       if(!user.manager?.clubId) setClubs(await api.clubs(token));
     } catch(e) {
       if(e.status===401) await reset();
       if(typeof action==='number') setClubs([]);
-      setError(!origin?'Falta configurar EXPO_PUBLIC_API_ORIGIN.':({
+      if(action?.starters) setTeam(null);
+      setError(action?.starters && e.status!==401 ? ({
+        403:'El club asignado ha cambiado. Actualiza el perfil.',
+        409:'Turno en curso o alineación modificada. Actualiza el equipo.',
+        422:'Once no disponible. Actualiza la plantilla.'
+      })[e.status]||'Guardado sin confirmar. Actualiza el equipo antes de repetir.' : !origin?'Falta configurar EXPO_PUBLIC_API_ORIGIN.':({
         400:'Revisa los campos. La contraseña de registro requiere 8 caracteres.',
         401:'Vuelve a iniciar sesión y comprueba tus datos.',
         403:'El club requiere más prestigio.',
@@ -69,7 +84,7 @@ function Manager() {
   return <SafeAreaView style={{flex:1,backgroundColor:'#091726'}}>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
       <Text style={s.brand}>FUTGENESIS   /   01</Text>
-      <Text style={s.title}>{!profile?signup?'Crea tu cuenta':'Entra al vestuario':m?.clubId?'Tu carrera':'Elige tu club'}</Text>
+      <Text style={s.title}>{!profile?signup?'Crea tu cuenta':'Entra al vestuario':m?.clubId?team?.club.name||'Tu carrera':'Elige tu club'}</Text>
       {busy&&<Text style={s.text}>Consultando al servidor…</Text>}
       {!!error&&<Text accessibilityRole="alert" style={{color:'#ffbb96'}}>{error}</Text>}
       {!profile?<>{field('name','Usuario')}{signup&&field('email','Correo electrónico')}
@@ -80,7 +95,8 @@ function Manager() {
         {!!error&&button('Recuperar sesión','refresh',true)}
       </>:<>
         <Text style={s.text}>{m?.name} · Prestigio {m?.prestige}</Text>
-        {m?.clubId?<Text style={s.brand}>CLUB ASIGNADO · #{m.clubId}</Text>:<>
+        {m?.clubId?<>{!!notice&&<Text style={s.brand}>{notice}</Text>}
+          {team&&<Team data={team} busy={busy} save={run}/>}</>:<>
           {field('country','Nacionalidad')}{field('personality','Personalidad permanente')}
           {!busy&&!error&&!clubs.length&&<Text style={s.text}>Sin vacantes disponibles.</Text>}
           {clubs.map(c=><View key={c.id} style={s.card}>

@@ -20,6 +20,8 @@ export function session(origin, saveToken, send = fetch) {
     return data;
   }
   return {
+    team(token) { return request("mobile/team", token); },
+    saveLineup(token, data) { return request("mobile/lineup", token, data); },
     async register(username, email, password) {
       return persist(await request("auth/register", null, { username, email, password }));
     },
