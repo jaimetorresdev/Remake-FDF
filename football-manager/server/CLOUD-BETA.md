@@ -13,3 +13,5 @@ Pruebas de la rama: el contrato de HTTP con el motor, la prueba PostgreSQL de re
 ## Mundo ficticio de ensayo
 
 En una base nueva denominada futgenesis_demo, aplicar el esquema y ejecutar `node scripts/seed-futgenesis-demo.mjs` desde el servidor compilado. Crea cuatro clubes ficticios con 72 jugadores y seis jornadas de ida y vuelta sin importar ninguna plantilla ni emblema real. Rechaza una base con clubes, usuarios o temporadas. La CI intenta ejecutar un turno vencido contra esta base y el motor HTTP, con dos disparos simultáneos.
+
+El ensayo ampliado recorre también los días intermedios hasta disputar las seis jornadas y valida los 12 resultados, la clasificación y la ausencia de pasos pendientes. No prueba el cambio al siguiente año deportivo, operaciones de mercado concurrentes bajo carga ni una recuperación de proceso en pleno partido.
