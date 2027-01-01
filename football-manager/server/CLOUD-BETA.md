@@ -9,3 +9,7 @@ Servicios desplegables de forma independiente: API Fastify, motor FastAPI, Postg
 5. Objetivos del ensayo: calendario persistente, reinicio API/motor, caída antes de un turno, caída durante una jornada, latencia, memoria, pico de almacenamiento; observar al menos dos semanas. Estimar coste con consumo real, incluyendo tráfico, copias, base de datos y minutos del trabajo. No se ha contratado infraestructura. Ningún plan gratuito garantiza operación indefinida.
 
 Pruebas de la rama: el contrato de HTTP con el motor, la prueba PostgreSQL de reanudación, la prueba de regidor sin vencimiento, y exportación móvil. Una temporada de extremo a extremo y un despliegue cloud con datos ficticios siguen pendientes.
+
+## Mundo ficticio de ensayo
+
+En una base nueva denominada futgenesis_demo, aplicar el esquema y ejecutar `node scripts/seed-futgenesis-demo.mjs` desde el servidor compilado. Crea cuatro clubes ficticios con 72 jugadores y seis jornadas de ida y vuelta sin importar ninguna plantilla ni emblema real. Rechaza una base con clubes, usuarios o temporadas. La CI intenta ejecutar un turno vencido contra esta base y el motor HTTP, con dos disparos simultáneos.

@@ -87,7 +87,14 @@ jobs:
             sleep 1
           done
           node tests/engine-http.mjs
-        timeout-minutes: 3
+          (
+            export DATABASE_URL="postgresql://fdf:fdf_dev_password@localhost:5432/futgenesis_demo?schema=public"
+            export DIRECT_URL="$DATABASE_URL"
+            npx prisma db push --skip-generate
+            node scripts/seed-futgenesis-demo.mjs
+            node tests/world-tick.mjs
+          )
+        timeout-minutes: 5
       - name: Mobile HTTP integration
         run: |
           node tests/mobile-session.mjs
