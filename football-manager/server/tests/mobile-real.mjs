@@ -18,6 +18,7 @@ try {
   await app.register(require('../dist/modules/auth/auth.routes').authRoutes, {prefix:'/api/auth'});
   await app.register(require('../dist/modules/onboarding/onboarding.routes').onboardingRoutes, {prefix:'/api/onboarding'});
   await app.register(require('../dist/modules/mobile/mobile.routes').mobileRoutes, {prefix:'/api/mobile'});
+  await app.register(require('../dist/modules/academy/academy.routes').academyRoutes, {prefix:'/api/academy'});
   const addr = await app.listen({host:'127.0.0.1',port:0});
   const name = 'fg'+randomUUID().slice(0,8);
   const password = randomUUID();
@@ -29,7 +30,7 @@ try {
   await db.standing.create({data:{clubId:club.id,competitionId:league.id}});
   let token;
   const api = session('https://test.invalid', t => {token=t}, (url, opts) =>
-    fetch(addr + new URL(url).pathname, opts));
+    fetch(addr + new URL(url).pathname + new URL(url).search, opts));
   await api.register(name,name+'@example.invalid',password);
   await api.login(name,password);
   assert.equal((await api.me(token)).manager.clubId,null);
@@ -40,6 +41,15 @@ try {
   assert.equal(app.jwt.verify(token).clubId,club.id);
   assert.equal((await api.me(token)).manager.clubId,club.id);
   assert.equal(await db.managerContract.count({where:{clubId:club.id}}),1);
+  await assert.rejects(api.me(before),{status:401});
+  const claims=app.jwt.verify(token);
+  const staleRole=app.jwt.sign({...claims,role:'admin'});
+  await assert.rejects(api.me(staleRole),{status:401});
+  const staleManager=app.jwt.sign({...claims,managerId:claims.managerId+100000});
+  await assert.rejects(api.me(staleManager),{status:401});
+  await db.user.update({where:{id:claims.userId},data:{tokenVersion:{increment:1}}});
+  await assert.rejects(api.me(token),{status:401});
+  await api.login(name,password);
   console.log('OK sesión móvil HTTP, JWT, contratación y perfil persistido');
   const state=await db.gameState.create({data:{seasonId:season.id}});
   const rival=await db.club.create({data:{name:name+'B',shortName:'FC',city:'Monte',country:'ES'}});
@@ -53,6 +63,39 @@ try {
     {...player(15),injuredUntil:new Date('2099-01-01')},
     {...player(16),squadNumber:null},
   ]});
+  await db.standing.create({data:{clubId:rival.id,competitionId:league.id,points:3,played:1,won:1,goalsFor:2}});
+  const youth=await db.youthAcademy.upsert({where:{clubId:club.id},create:{clubId:club.id},
+    update:{nextPlayerAt:null}});
+  const rivalYouth=await db.youthAcademy.create({data:{clubId:rival.id}});
+  await db.youthPlayer.create({data:{youthAcademyId:rivalYouth.id,talent:75,attributes:'{"name":"Privado"}'}});
+  await db.financeSnapshot.createMany({data:[
+    {clubId:club.id,week:1,season:name,budget:123,income:99},
+    {clubId:rival.id,week:1,season:name,budget:99999,income:99999},
+  ]});
+  const listed=await db.player.create({data:{...player(1),clubId:rival.id,name:'En venta'}});
+  const listing=await db.transferListing.create({data:{playerId:listed.id,price:80000}});
+  const [snapshot,market]=await Promise.all([api.management(token),api.market(token)]);
+  assert.equal(snapshot.club.id,club.id);
+  assert.equal(snapshot.payroll.players,16);
+  assert.equal(snapshot.payroll.monthly,32000);
+  assert.ok(snapshot.finance.some(f=>f.income===99));
+  assert.ok(!snapshot.finance.some(f=>f.income===99999));
+  assert.equal(snapshot.league.rows[0].clubId,rival.id);
+  assert.ok(!snapshot.academy.players.some(p=>p.name==='Privado'));
+  assert.ok(market.data.some(l=>l.id===listing.id));
+  assert.ok(!Object.hasOwn(market.data.find(l=>l.id===listing.id).player,'potential'));
+  assert.ok(!(await api.market(token,listing.id)).data.some(l=>l.id===listing.id));
+  await assert.rejects(api.market(token,-1),{status:400});
+  const initial=await db.youthPlayer.count({where:{youthAcademyId:youth.id}});
+  await db.gameState.update({where:{id:state.id},data:{isLocked:true}});
+  await assert.rejects(api.nextYouth(token),{status:400});
+  await db.gameState.update({where:{id:state.id},data:{isLocked:false}});
+  const youthResults=await Promise.allSettled([api.nextYouth(token),api.nextYouth(token)]);
+  assert.equal(youthResults.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(await db.youthPlayer.count({where:{youthAcademyId:youth.id}}),initial+1);
+  await assert.rejects(api.nextYouth(token),{status:400});
+  assert.equal((await api.management(token)).academy.total,initial+1);
+  console.log('OK gestión privada, clasificación, anuncios paginados y cantera sin generación duplicada');
   const team=await api.team(token);
   assert.equal(team.match.awayClub.name,rival.name);
   const number=n=>team.players.find(p=>p.squadNumber===n).id;

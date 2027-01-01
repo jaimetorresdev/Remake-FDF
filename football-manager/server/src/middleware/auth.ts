@@ -41,17 +41,21 @@ export async function authenticate(
     await request.jwtVerify();
     const user = await prisma.user.findUnique({
       where: { id: request.user.userId },
-      select: { tokenVersion: true, isBanned: true },
+      select: { tokenVersion: true, isBanned: true, role: true, username: true,
+        manager: { select: { id: true, clubId: true } } },
     });
     if (!user || user.isBanned) {
       reply.code(401).send({ error: 'No autorizado' });
       return;
     }
     const claimVersion = request.user.tokenVersion ?? 0;
-    if (claimVersion !== user.tokenVersion) {
+    if (claimVersion !== user.tokenVersion || request.user.role !== user.role ||
+        request.user.managerId !== (user.manager?.id ?? 0) ||
+        request.user.clubId !== (user.manager?.clubId ?? null)) {
       reply.code(401).send({ error: 'Sesión invalidada; vuelve a iniciar sesión' });
       return;
     }
+    request.user.username = user.username;
   } catch {
     reply.code(401).send({ error: 'No autorizado' });
   }

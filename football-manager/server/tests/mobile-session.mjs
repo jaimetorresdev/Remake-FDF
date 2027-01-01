@@ -24,3 +24,11 @@ await api.choose(token,9,'ES','Calma');
 assert.deepEqual(saved,['a','b']);
 assert.equal(replies.length,0);
 console.log('OK: login, elegibles, conflicto y renovación del token (HTTP simulado)');
+
+let requests=0;
+const slow=session('https://test.invalid',()=>{},(_url,{signal})=>new Promise((resolve,reject)=>{
+  requests++;signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
+}),20);
+await assert.rejects(slow.management('a'),/aborted/);
+assert.equal(requests,1);
+console.log('OK timeout de red sin reintento automático');

@@ -3,7 +3,6 @@ import { sportsCityTalentBonus } from '../stadium/stadium.service';
 import { EMBLEMATIC_TALENT_BONUS_PER_PLAYER } from '../ideology/ideology.service';
 import { salaryCap, makeRng } from '../game/tick.logic';
 import { assertFDFBuyerCounts, spendableBase } from '../market/transfer.core';
-import { getInGameDate } from '../../lib/inGameDate';
 import { youthPotential } from '../../lib/youthProgression';
 import { targetYouthProspects } from '../game/playerLifecycle';
 // WT1: los juveniles nacen con posición detallada y puntos repartidos por pesos.
@@ -345,47 +344,54 @@ export const academyService = {
    * Normally called automatically via tick. Useful for testing / manual advance.
    */
   async requestNextPlayer(clubId: number) {
-    const academy = await prisma.youthAcademy.findUnique({
-      where: { clubId },
-      include: { youthPlayers: true },
+    return prisma.$transaction(async tx => {
+      const [state] = await tx.$queryRaw<{inGameDate:Date}[]>
+        `SELECT "inGameDate" FROM "GameState" WHERE "isActive" AND NOT "isLocked" FOR SHARE`;
+      if (!state) throw new Error('No hay turno disponible');
+      await tx.$queryRaw`SELECT id FROM "YouthAcademy" WHERE "clubId"=${clubId} FOR UPDATE`;
+      const academy = await tx.youthAcademy.findUnique({
+        where: { clubId },
+        include: { youthPlayers: true },
+      });
+      if (!academy) throw new Error('Academy not found');
+
+      if (academy.nextPlayerAt && academy.nextPlayerAt > state.inGameDate) throw new Error('La próxima generación aún no está disponible');
+      const capacity = academy.residences * 10;
+      if (academy.youthPlayers.length >= capacity) {
+        throw new Error('Academy at full capacity');
+      }
+
+      const stadium = await tx.stadium.findUnique({ where: { clubId } });
+      const sportsCity = stadium?.sportsCity ?? 0;
+      const ideology = await tx.ideology.findUnique({
+        where: { clubId },
+        include: { emblematic: true },
+      });
+      const emblematicCount = ideology?.emblematic.length ?? 0;
+      const inGameDate = state.inGameDate;
+      const rng = makeRng(clubId * 6113 + Math.floor(inGameDate.getTime() / 86_400_000));
+      const talent = computeYouthTalent(academy.level, academy.residences, sportsCity, emblematicCount, rng);
+      const position = pick(POSITIONS, rng);
+      const name = randomName(rng);
+
+      const yp = await tx.youthPlayer.create({
+        data: {
+          youthAcademyId: academy.id,
+          age: rand(15, 18, rng),
+          talent,
+          attributes: buildAttributes(name, position, 'España', talent, rng),
+        },
+      });
+
+      const nextAt = new Date(inGameDate);
+      nextAt.setUTCMonth(nextAt.getUTCMonth() + GENERATION_MONTHS);
+      await tx.youthAcademy.update({
+        where: { id: academy.id },
+        data: { nextPlayerAt: nextAt },
+      });
+
+      return yp;
     });
-    if (!academy) throw new Error('Academy not found');
-
-    const capacity = academy.residences * 10;
-    if (academy.youthPlayers.length >= capacity) {
-      throw new Error('Academy at full capacity');
-    }
-
-    const stadium = await prisma.stadium.findUnique({ where: { clubId } });
-    const sportsCity = stadium?.sportsCity ?? 0;
-    const ideology = await prisma.ideology.findUnique({
-      where: { clubId },
-      include: { emblematic: true },
-    });
-    const emblematicCount = ideology?.emblematic.length ?? 0;
-    const inGameDate = await getInGameDate();
-    const rng = makeRng(clubId * 6113 + Math.floor(inGameDate.getTime() / 86_400_000));
-    const talent = computeYouthTalent(academy.level, academy.residences, sportsCity, emblematicCount, rng);
-    const position = pick(POSITIONS, rng);
-    const name = randomName(rng);
-
-    const yp = await prisma.youthPlayer.create({
-      data: {
-        youthAcademyId: academy.id,
-        age: rand(15, 18, rng),
-        talent,
-        attributes: buildAttributes(name, position, 'España', talent, rng),
-      },
-    });
-
-    const nextAt = new Date(inGameDate);
-    nextAt.setMonth(nextAt.getMonth() + GENERATION_MONTHS);
-    await prisma.youthAcademy.update({
-      where: { id: academy.id },
-      data: { nextPlayerAt: nextAt },
-    });
-
-    return yp;
   },
 
   /**

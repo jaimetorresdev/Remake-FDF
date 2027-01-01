@@ -6,10 +6,13 @@ import {session} from './session.mjs';
 
 import Team from './Team';
 import Report from './Report';
+import Management from './Management';
 const origin = process.env.EXPO_PUBLIC_API_ORIGIN;
 const key = 'futgenesis.v1';
 function Manager() {
   const [report,setReport]=useState(null);
+  const [management,setManagement]=useState(null);
+  const [market,setMarket]=useState(null);
   const [team,setTeam] = useState(null);
   const [notice,setNotice] = useState("");
   const [profile,setProfile] = useState(null);
@@ -28,7 +31,7 @@ function Manager() {
     <Text style={{fontWeight:'800',color:minor?'white':'#051e19'}}>{label}</Text></Pressable>;
   async function reset() {
     await vault.deleteItemAsync(key);
-    setForm({}); setReport(null); setTeam(null); setProfile(null); setClubs([]);
+    setForm({}); setManagement(null); setMarket(null); setReport(null); setTeam(null); setProfile(null); setClubs([]);
   }
   async function run(action) {
     if(lock.current) return;
@@ -53,6 +56,14 @@ function Manager() {
         await api.choose(token,action,(form.country||'').trim(),(form.personality||'').trim());
         setForm({});
       }
+      if(action==='management'||action==='nextYouth') {
+        if(action==='nextYouth') await api.nextYouth(token);
+        setManagement(await api.management(token));
+        if(action==='nextYouth') setNotice('Juvenil incorporado.');
+        return;
+      }
+      if(Number.isInteger(action?.market)) {setMarket({...await api.market(token,action.market),after:action.market});return;}
+      setManagement(null);setMarket(null);
       if(action?.reportId) {setReport(await api.report(token,action.reportId));return;}
       setReport(null);
       if(action?.starters) await api.saveLineup(token,action);
@@ -70,6 +81,7 @@ function Manager() {
       if(e.status===401) await reset();
       if(typeof action==='number') setClubs([]);
       if(action?.starters) setTeam(null);
+      if(action==='nextYouth'&&e.status!==401) setManagement(null);
       setError(action?.starters && e.status!==401 ? ({
         403:'El club asignado ha cambiado. Actualiza el perfil.',
         409:'Turno en curso o plan modificado. Actualiza el equipo.',
@@ -100,7 +112,8 @@ function Manager() {
       </>:<>
         <Text style={s.text}>{m?.name} · Prestigio {m?.prestige}</Text>
         {m?.clubId?<>{!!notice&&<Text style={s.brand}>{notice}</Text>}
-          {report?<Report data={report} close={()=>setReport(null)}/>:team&&<Team data={team} busy={busy} save={run}/>}</>:<>
+          {management?<Management data={management} market={market} run={run} busy={busy} close={()=>{setManagement(null);setMarket(null)}}/>:report?<Report data={report} close={()=>setReport(null)}/>:team&&<Team data={team} busy={busy} save={run}/>}
+          {!management&&!report&&team&&button('Gestión del club','management',true)}</>:<>
           {field('country','Nacionalidad')}{field('personality','Personalidad permanente')}
           {!busy&&!error&&!clubs.length&&<Text style={s.text}>Sin vacantes disponibles.</Text>}
           {clubs.map(c=><View key={c.id} style={s.card}>

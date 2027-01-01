@@ -7,6 +7,7 @@ import { authenticate } from '../../middleware/auth';
 import { isPlayerEligible } from '../simulation/engineClient';
 
 import {assignments, fits, layout, readBoard} from './positions';
+import {managementRoutes} from './management';
 
 const id = z.number().int().positive().max(2147483647);
 const level = z.number().int().min(0).max(100);
@@ -65,6 +66,7 @@ async function squad(tx: Prisma.TransactionClient, clubId: number, date: Date) {
 
 export async function mobileRoutes(app: FastifyInstance) {
   app.addHook('preHandler',authenticate);
+  managementRoutes(app);
   app.get('/team',async (request,reply) => {
     const {managerId,userId} = request.user;
     const data = await prisma.$transaction(async tx => {

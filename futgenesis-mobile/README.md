@@ -23,3 +23,8 @@ El listado muestra los últimos diez partidos propios sin adelantar el resultado
 
 ## Meta beta
 El presupuesto combinado de construcción y destrucción es 100. Si el total indicado excede el presupuesto, se normaliza de forma proporcional. Presión, ritmo y amplitud tienen costes tácticos en atributos del perfil. Véase football-manager/engine/reports/META-BETA.md para el experimento reproducible. Este ajuste necesita validación con temporadas reales de prueba.
+
+## Gestión del club
+Desde el vestuario se abre un panel independiente con tesorería, presupuesto, nómina mensual de jugadores (no incluye empleados), últimos doce registros financieros, clasificación de la liga actual con desempates canónicos, cantera y anuncios de mercado (20 por página). La clasificación es una vista deliberada que puede anticipar resultados. Solo se exponen ofertas activas en las que intervenga el club; el mercado no muestra atributos internos del jugador.
+La incorporación manual de un juvenil exige un turno abierto, capacidad y fecha de generación cumplida. El servidor serializa solicitudes concurrentes y actualiza la próxima fecha en la misma transacción. No sustituye a la generación automática de la temporada. La aplicación no repite automáticamente operaciones tras una desconexión: refresca antes de reintentar.
+La sesión caduca si cambia el club, rol, mánager o versión del token. Las peticiones se cancelan tras 15 segundos para no bloquear la interfaz indefinidamente.
