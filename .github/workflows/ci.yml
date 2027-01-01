@@ -76,9 +76,9 @@ jobs:
       - name: Real match engine HTTP integration
         env:
           ENGINE_URL: http://127.0.0.1:8000
-          ENGINE_API_KEY: ci-only-engine-key
         run: |
           python -m pip install -r ../engine/requirements.txt
+          export ENGINE_API_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
           (cd ../engine && exec python -m uvicorn app.main:app --host 127.0.0.1 --port 8000) > /tmp/fg-engine.log 2>&1 &
           engine_pid=$!
           trap 'kill "$engine_pid" || true' EXIT
