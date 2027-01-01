@@ -70,6 +70,24 @@ jobs:
       - run: npm run build
       - name: Tests
         run: npm test --if-present
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Real match engine HTTP integration
+        env:
+          ENGINE_URL: http://127.0.0.1:8000
+          ENGINE_API_KEY: ci-only-engine-key
+        run: |
+          python -m pip install -r ../engine/requirements.txt
+          (cd ../engine && exec python -m uvicorn app.main:app --host 127.0.0.1 --port 8000) > /tmp/fg-engine.log 2>&1 &
+          engine_pid=$!
+          trap 'kill "$engine_pid" || true' EXIT
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8000/health; then break; fi
+            sleep 1
+          done
+          node tests/engine-http.mjs
+        timeout-minutes: 3
       - name: Mobile HTTP integration
         run: |
           node tests/mobile-session.mjs
@@ -87,8 +105,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install "pytest>=8,<9"
-      - run: python -m pytest -q tests/test_subs_logic.py tests/test_formation_bonus.py tests/test_lanes_chain.py
+      - run: python -m pip install -r requirements.txt "pytest>=8,<9" httpx
+      - run: python -m pytest -q
 
   mobile:
     name: Expo Android + iOS

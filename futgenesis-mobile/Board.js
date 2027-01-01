@@ -95,9 +95,10 @@ export default function Board({match,plan,setPlan,chosen,players,valid,save,busy
           onPress={()=>update({assignments:items.map((a,i)=>i===picked?{...a,role:r.key}:a)})}/>)}</View>
     </View>}
     <Button title="Orden automático" onPress={()=>{update({assignments:null});setPicked(null)}}/>
+    <Text style={s.text}>Esfuerzo compartido · construcción y recuperación se normalizan a un máximo conjunto de 100.</Text>
     {Object.entries(controls).map(([key,title])=><View key={key} style={s.line}>
       <Button title="− 5" onPress={()=>update({[key]:Math.max(0,plan[key]-5)})}/>
-      <Text style={s.text}>{title} · {plan[key]}</Text>
+      <Text style={s.text}>{title} · {plan[key]}{['construction','destruction'].includes(key)&&plan.construction+plan.destruction>100?' → '+Math.round(100*plan[key]/(plan.construction+plan.destruction)):''}</Text>
       <Button title="+ 5" onPress={()=>update({[key]:Math.min(100,plan[key]+5)})}/>
     </View>)}
     <Text style={s.title}>Cambios por marcador</Text>

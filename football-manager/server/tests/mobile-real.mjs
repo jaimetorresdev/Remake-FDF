@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import {spawnSync} from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { session } from '../examples/futgenesis-session.mjs';
@@ -136,6 +137,15 @@ try {
   assert.deepEqual(report.timeline,[{minute:12,phase:'gol',text:'Gol',team:'home'}]);
   assert.equal(await db.matchSeen.count({where:{matchId:plan.matchId}}),1);
   console.log('OK crónica privada, revelación explícita y marcador persistido');
+  await db.gameState.update({where:{id:state.id},data:{nextTickAt:new Date('2099-01-01')}});
+  const scheduled=spawnSync(process.execPath,['dist/runDueTick.js'],{
+    env:{...process.env,TICK_ENABLED:'false',TICK_QUEUE:'off',TZ:'Europe/Madrid'},
+    encoding:'utf-8',timeout:20000});
+  assert.equal(scheduled.status,0,scheduled.stderr);
+  const same=await db.gameState.findUnique({where:{id:state.id}});
+  assert.equal(same.turn,state.turn);
+  assert.equal(same.isLocked,false);
+  console.log('OK regidor externo sin turno vencido');
   await assert.rejects(submit({...away,tempo:70}),{status:409});
   console.log('OK pizarra local y visitante, reglas, privacidad y versión anterior');
 } finally {

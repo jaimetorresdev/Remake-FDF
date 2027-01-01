@@ -188,3 +188,15 @@ def test_regla_imposible_no_cambia_el_resultado():
     away = _team(base_id=100)
     for seed in range(10):
         assert simulate(_team(),away,seed=seed) == simulate(_team(subs_logic=[rule]),away,seed=seed)
+
+
+def test_presupuesto_tactico_no_permite_maximizar_ambas_palancas():
+    from app.engine import tactical_budget
+    assert tactical_budget({"construction":100,"destruction":100}) == (50,50)
+    assert tactical_budget({"construction":70,"destruction":30}) == (70,30)
+    assert tactical_budget({"construction":50,"destruction":50}) == (50,50)
+    base=_team()
+    maxed=_team()
+    maxed["tactic"].update(construction=100,destruction=100)
+    for seed in range(10):
+        assert simulate(base,_team(base_id=100),seed=seed)==simulate(maxed,_team(base_id=100),seed=seed)

@@ -597,6 +597,14 @@ def _skill_avg(p: Optional[Any], keys: tuple[str, ...], default: float = 50.0) -
     return _mean([_attr(p, k) for k in keys], default) if p is not None else default
 
 
+def tactical_budget(tactic: Any) -> tuple[float, float]:
+    """Esfuerzo compartido: pedir 100/100 equivale a 50/50, sin ventaja gratuita."""
+    c = _clamp(_attr(tactic, "construction", 50))
+    d = _clamp(_attr(tactic, "destruction", 50))
+    scale = 100.0 / max(100.0, c + d)
+    return c * scale, d * scale
+
+
 def _build_profile(players: list[Any], tactic: Any, is_home: bool,
                    pos_bonus: Optional[dict] = None) -> _Profile:
     xi = _select_xi(players)
@@ -612,8 +620,7 @@ def _build_profile(players: list[Any], tactic: Any, is_home: bool,
 
     form = tactic.get("formation") if isinstance(tactic, dict) else getattr(tactic, "formation", "4-4-2")
     form_att, form_def = FORMATION_MODIFIERS.get(form, (0.0, 0.0))
-    construction = _attr(tactic, "construction", 50)
-    destruction  = _attr(tactic, "destruction", 50)
+    construction, destruction = tactical_budget(tactic)
 
     # Palancas avanzadas como desviación respecto a 50 (neutro = 0 ⇒ sin efecto).
     press_d = (_attr(tactic, "pressing", 50) - 50) / 50.0     # -1..1
@@ -675,8 +682,8 @@ def _build_profile(players: list[Any], tactic: Any, is_home: bool,
     marking_mid = -0.5 if individual_marking else 0.0
     marking_fatigue = 0.04 if individual_marking else 0.0
 
-    tac_att = ment_d * 6.0 + tempo_d * 2.0 + width_d * 1.5 + set_piece_d * 1.2
-    tac_def = press_d * 5.0 - ment_d * 5.0 + marking_def
+    tac_att = ment_d * 6.0 + tempo_d * 2.0 + width_d * 1.5 + set_piece_d * 1.2 - press_d * 3.0
+    tac_def = press_d * 5.0 - ment_d * 5.0 + marking_def - tempo_d * 3.0 - width_d * 2.0
 
     attack = _clamp(
         _clamp(0.55 * build + 0.45 * finish + form_att + construction / 10

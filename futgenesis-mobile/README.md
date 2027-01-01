@@ -20,3 +20,6 @@ La pizarra usa el catálogo de puestos del servidor. Pulsa dos puestos de campo 
 
 ## Partidos
 El listado muestra los últimos diez partidos propios sin adelantar el resultado. Abrir la crónica registra el partido como visto y permite avanzar jugada a jugada hasta el resumen. Si el servidor archivó la cronología, muestra el marcador y estadísticas disponibles. No reconstruye un partido desde una semilla ni expone campos internos.
+
+## Meta beta
+El presupuesto combinado de construcción y destrucción es 100. Si el total indicado excede el presupuesto, se normaliza de forma proporcional. Presión, ritmo y amplitud tienen costes tácticos en atributos del perfil. Véase football-manager/engine/reports/META-BETA.md para el experimento reproducible. Este ajuste necesita validación con temporadas reales de prueba.
