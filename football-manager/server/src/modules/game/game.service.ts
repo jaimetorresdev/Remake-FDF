@@ -1,3 +1,4 @@
+import { assignBoard } from '../mobile/positions';
 // ─── Game Service ─────────────────────────────────────────────────────────────
 // Owns the game clock, week advance, and match simulation triggering.
 import prisma from '../../db/prisma';
@@ -761,6 +762,7 @@ export async function prepareMatchSimulation(matchId: number, options: SimulateM
   const match = await prisma.match.findUnique({
     where:   { id: matchId },
     include: {
+      boards: true,
       homeClub: {
         include: {
           players: {
@@ -944,6 +946,14 @@ export async function prepareMatchSimulation(matchId: number, options: SimulateM
 
   const homeRoster = buildRoster(match.homeClub.players, homeStarterIds, activeState?.inGameDate);
   const awayRoster = buildRoster(match.awayClub.players, awayStarterIds, activeState?.inGameDate);
+  if (!homeOnVacation && match.homeClub.manager) {
+    assignBoard(homeRoster,match.boards.find(b=>b.clubId===match.homeClubId &&
+      b.managerId===match.homeClub.manager?.id),finalHomeFormation);
+  }
+  if (!awayOnVacation && match.awayClub.manager) {
+    assignBoard(awayRoster,match.boards.find(b=>b.clubId===match.awayClubId &&
+      b.managerId===match.awayClub.manager?.id),finalAwayFormation);
+  }
   const homePlaybookBonus = storedInputs?.homePlaybookBonus ?? playbookProfileBonus(
     homeActivePlays,
     homeRoster.filter((player) => player.isStarter).flatMap((player) => player.id ?? []),

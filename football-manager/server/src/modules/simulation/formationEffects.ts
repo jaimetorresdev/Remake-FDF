@@ -104,7 +104,9 @@ export function applyDetailedPositionEffects(
   }
 
   const penalizedIds = new Set<EnginePlayer>();
-  for (const [macro, slots] of slotsByMacro) {
+  if (xi.every(p=>p.assignedMismatch!==undefined)) {
+    for (const p of xi) if (p.assignedMismatch) penalizedIds.add(p);
+  } else for (const [macro, slots] of slotsByMacro) {
     const players = xi
       .filter((p) => normalizeMacro(p.position) === macro)
       .sort((a, b) => String(a.id ?? a.name).localeCompare(String(b.id ?? b.name)));

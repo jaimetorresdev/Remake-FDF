@@ -22,7 +22,7 @@ export default function Team({data,busy,save}) {
     {options(['Club','Plantilla','Once','Pizarra'],tab,setTab)}
     {tab==='Pizarra'?(match?<Board match={match} plan={plan} setPlan={setPlan} chosen={chosen}
       players={players} valid={valid} busy={busy||game.isLocked}
-      save={()=>save({clubId:club.id,gameId:game.id,turn:game.turn,previous,starters:ids,plan})}/>:
+      save={edited=>save({clubId:club.id,gameId:game.id,turn:game.turn,previous,starters:ids,plan:edited})}/>:
       <Text style={s.label}>Sin partido de liga programado.</Text>):tab==='Club'?<>
       <View style={s.card}>
         <Text style={s.kicker}>SEMANA {game.seasonWeek}   ·   TURNO {game.turn}</Text>

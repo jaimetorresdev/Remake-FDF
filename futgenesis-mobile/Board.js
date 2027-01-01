@@ -31,6 +31,7 @@ function Rule({rule,update,remove,chosen,bench}) {
 }
 
 export default function Board({match,plan,setPlan,chosen,players,valid,save,busy}) {
+  const [picked,setPicked]=useState(null);
   const update=patch=>setPlan(old=>({...old,...patch}));
   const bench=players.filter(p=>!p.unavailable&&!chosen.includes(p));
   const rules=plan.subs??[];
@@ -41,25 +42,59 @@ export default function Board({match,plan,setPlan,chosen,players,valid,save,busy
   const ok=used.length===new Set(used).size&&rules.every(r=>chosen.some(p=>p.id===r.outId&&
     bench.some(q=>q.id===r.inId&&q.keeper===p.keeper)));
   const known=match.formations.includes(plan.formation);
+  const slots=match.layouts?.[plan.formation]??[];
+  const validSaved=slots.length===11 && plan.assignments?.length===11 &&
+    new Set(plan.assignments.map(a=>a.playerId)).size===11 &&
+    plan.assignments.every((a,i)=>chosen.some(p=>p.id===a.playerId&&p.keeper===(i===0)) &&
+      (!a.role||slots[i].roles.some(r=>r.key===a.role)));
+  const remaining=[...chosen];
+  const auto=slots.map((slot,i)=>{
+    const pick=remaining.find(p=>p.keeper===(i===0)&&slot.positions.includes(p.detailedPosition))
+      ??remaining.find(p=>p.keeper===(i===0)&&slot.macro===p.position)
+      ??remaining.find(p=>p.keeper===(i===0));
+    if(pick) remaining.splice(remaining.indexOf(pick),1);
+    return {playerId:pick?.id,role:null};
+  });
+  const items=validSaved?plan.assignments:auto;
   const counts=known?plan.formation.split('-').map(Number):[];
-  const order=['DEF','MED','DEL'];
-  const field=chosen.filter(p=>!p.keeper).sort((a,b)=>order.indexOf(a.position)-order.indexOf(b.position));
-  let start=0;
-  const lines=counts.map(n=>{const row=field.slice(start,start+n);start+=n;return row});
+  let start=1;
+  const lines=counts.map(n=>{const row=Array.from({length:n},(_,i)=>start+i);start+=n;return row});
+  function swap(i) {
+    if(picked===null){setPicked(i);return}
+    if(i===picked){setPicked(null);return}
+    if(i===0||picked===0){setPicked(null);return}
+    const next=items.map(a=>({...a}));
+    [next[i].playerId,next[picked].playerId]=[next[picked].playerId,next[i].playerId];
+    update({assignments:next});setPicked(null);
+  }
+  const activeSlot=picked===null?null:slots[picked];
   return <>
     <Text style={s.title}>Jornada {match.matchday.number} · {match.homeClub.name} – {match.awayClub.name}</Text>
     <View style={s.row}>{match.formations.map(f=>
-      <Button key={f} title={f} active={plan.formation===f} onPress={()=>update({formation:f})}/>)}</View>
+      <Button key={f} title={f} active={plan.formation===f} onPress={()=>{update({formation:f,assignments:null});setPicked(null)}}/>)}</View>
     {!known?<Text style={s.text}>Sistema actual {plan.formation}. Elige uno compatible para editar.</Text>:
       <View style={s.pitch}>
         <View style={s.half}/><View style={s.circle}/>
-        {[...lines.reverse(),chosen.filter(p=>p.keeper)].map((line,i)=>
-          <View key={i} style={s.line}>{line.map(p=><View key={p.id} style={s.player}>
-            <View style={s.shirt}><Text style={{fontWeight:'900'}}>{p.squadNumber}</Text></View>
-            <Text numberOfLines={1} style={s.name}>{p.name}</Text>
-          </View>)}</View>)}
+        {[...lines.reverse(),[0]].map((line,i)=>
+          <View key={i} style={s.line}>{line.map(index=>{
+            const p=chosen.find(v=>v.id===items[index]?.playerId);
+            const mismatch=p?.detailedPosition&&!slots[index]?.positions.includes(p.detailedPosition);
+            return <Pressable key={index} accessibilityRole="button"
+              accessibilityLabel={slots[index]?.label+' '+(p?.name??'Vacante')} onPress={()=>swap(index)}
+              style={[s.player,picked===index&&s.active]}>
+              <View style={[s.shirt,mismatch&&{backgroundColor:'#ffb77b'}]}><Text style={{fontWeight:'900'}}>{p?.squadNumber??'–'}</Text></View>
+              <Text numberOfLines={1} style={s.name}>{p?.name??'Vacante'}</Text>
+              <Text numberOfLines={1} style={s.name}>{slots[index]?.positions[0]}</Text>
+            </Pressable>})}</View>)}
       </View>}
-    <Text style={s.text}>Distribución orientativa por posición. Edita los titulares en Once.</Text>
+    <Text style={s.text}>Pulsa dos puestos para intercambiar jugadores. Naranja indica posición no natural.</Text>
+    {activeSlot&&<View style={s.card}>
+      <Text style={s.title}>{activeSlot.label}</Text>
+      <View style={s.row}>{[{key:null,label:'Natural'},...activeSlot.roles].map(r=>
+        <Button key={r.key??'natural'} title={r.label} active={items[picked]?.role===r.key}
+          onPress={()=>update({assignments:items.map((a,i)=>i===picked?{...a,role:r.key}:a)})}/>)}</View>
+    </View>}
+    <Button title="Orden automático" onPress={()=>{update({assignments:null});setPicked(null)}}/>
     {Object.entries(controls).map(([key,title])=><View key={key} style={s.line}>
       <Button title="− 5" onPress={()=>update({[key]:Math.max(0,plan[key]-5)})}/>
       <Text style={s.text}>{title} · {plan[key]}</Text>
@@ -77,8 +112,8 @@ export default function Board({match,plan,setPlan,chosen,players,valid,save,busy
     {!ok&&<Text style={s.text}>Revisa los cambios. Los jugadores deben estar disponibles y no repetirse.</Text>}
     {!valid&&<Text style={s.text}>Completa un once válido antes de guardar.</Text>}
     <Text style={s.text}>El once se aplica al equipo y la táctica solo a este partido de liga.</Text>
-    <Button title="Guardar once y plan" active disabled={!known||!valid||!ok||busy} onPress={save}/>
-    <Button title="Restablecer plan" onPress={()=>setPlan(match.plan)}/>
+    <Button title="Guardar once y plan" active disabled={!known||slots.length!==11||!valid||!ok||busy} onPress={()=>save({...plan,assignments:items})}/>
+    <Button title="Restablecer plan" onPress={()=>{setPlan(match.plan);setPicked(null)}}/>
   </>;
 }
 const s=StyleSheet.create({

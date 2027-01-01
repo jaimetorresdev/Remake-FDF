@@ -1,10 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import { createHash } from 'node:crypto';
-import type { Prisma, Match } from '@prisma/client';
+import type { Prisma, Match, MatchBoard } from '@prisma/client';
 import { z } from 'zod';
 import prisma from '../../db/prisma';
 import { authenticate } from '../../middleware/auth';
 import { isPlayerEligible } from '../simulation/engineClient';
+
+import {assignments, fits, layout, readBoard} from './positions';
 
 const id = z.number().int().positive().max(2147483647);
 const level = z.number().int().min(0).max(100);
@@ -17,10 +19,10 @@ const formations = ['4-4-2','4-3-3','4-2-3-1','3-5-2','3-4-3','5-3-2','5-4-1','4
 const plan = z.object({
   matchId:id, revision:z.string().length(64), formation:z.enum(formations),
   pressing:level, tempo:level, width:level, construction:level, destruction:level,
-  subs:changes.nullable(),
+  subs:changes.nullable(), assignments:assignments.nullable().optional(),
 }).strict();
 
-function ownPlan(match:Match, home:boolean) {
+function ownPlan(match:Match, home:boolean, board?:MatchBoard) {
   const values = home ? {
     formation:match.homeFormation, pressing:match.homePressing, tempo:match.homeTempo,
     width:match.homeWidth, construction:match.homeConstruction, destruction:match.homeDestruction,
@@ -34,8 +36,8 @@ function ownPlan(match:Match, home:boolean) {
     const parsed=changes.safeParse(JSON.parse(raw ?? '[]'));
     if(parsed.success) subs=parsed.data;
   } catch { /* Conservar reglas anteriores sin reinterpretarlas. */ }
-  const revision=createHash('sha256').update(JSON.stringify([match.id,home,values,raw])).digest('hex');
-  return {...values,matchId:match.id,revision,subs};
+  const revision=createHash('sha256').update(JSON.stringify([match.id,home,values,raw,board?.managerId,board?.formation,board?.assignments])).digest('hex');
+  return {...values,matchId:match.id,revision,subs,assignments:readBoard(board,values.formation)};
 }
 
 const selection = z.object({
@@ -77,12 +79,12 @@ export async function mobileRoutes(app: FastifyInstance) {
         where:{status:'scheduled',OR:[{homeClubId:club.id},{awayClubId:club.id}],
           matchday:{competition:{seasonId:game.seasonId,type:'league'}}},
         orderBy:[{matchday:{number:'asc'}},{id:'asc'}],
-        include:{homeClub:{select:{id:true,name:true}},awayClub:{select:{name:true}},
+        include:{boards:{where:{clubId:club.id,managerId}},homeClub:{select:{id:true,name:true}},awayClub:{select:{name:true}},
           matchday:{select:{number:true,competition:{select:{name:true}}}}},
       });
       return { club,game,match:match && {
         homeClub:match.homeClub,awayClub:match.awayClub,matchday:match.matchday,
-        plan:ownPlan(match,match.homeClubId===club.id),formations,
+        plan:ownPlan(match,match.homeClubId===club.id,match.boards[0]),formations,layouts:Object.fromEntries(formations.map(f=>[f,layout(f)])),
       },players:await squad(tx,club.id,game.inGameDate) };
     },{isolationLevel:'RepeatableRead'});
     if (data===null) return reply.code(403).send({error:'Sin club'});
@@ -115,12 +117,13 @@ export async function mobileRoutes(app: FastifyInstance) {
         await tx.$queryRaw`SELECT id FROM "Match" WHERE id=${tactic.matchId} FOR UPDATE`;
         const match=await tx.match.findFirst({where:{id:tactic.matchId,status:'scheduled',
           OR:[{homeClubId:clubId},{awayClubId:clubId}],
-          matchday:{competition:{type:'league',season:{gameStates:{some:{id:gameId}}}}}}});
+          matchday:{competition:{type:'league',season:{gameStates:{some:{id:gameId}}}}}},include:{boards:{where:{clubId,managerId}}}});
         if(!match) return 409;
         const home=match.homeClubId===clubId;
-        const current=ownPlan(match,home);
+        const current=ownPlan(match,home,match.boards[0]);
         if(tactic.revision!==current.revision) return 409;
         if((current.subs===null)!==(tactic.subs===null)) return 422;
+        if(tactic.assignments && !fits(tactic.formation,tactic.assignments,chosen)) return 422;
         const used=new Set<number>();
         for(const rule of tactic.subs??[]) {
           const off=chosen.find(p=>p.id===rule.outId);
@@ -140,6 +143,15 @@ export async function mobileRoutes(app: FastifyInstance) {
           awayConstruction:construction,awayDestruction:destruction,
           ...(subs===null?{}:{awaySubsLogic:JSON.stringify(subs)}),
         }});
+        if(tactic.assignments) {
+          const values={managerId,formation,assignments:JSON.stringify(tactic.assignments)};
+          await tx.matchBoard.upsert({
+            where:{matchId_clubId:{matchId:match.id,clubId}},
+            create:{matchId:match.id,clubId,...values},update:values,
+          });
+        } else if(tactic.assignments===null) {
+          await tx.matchBoard.deleteMany({where:{matchId:match.id,clubId,managerId}});
+        }
       }
       await tx.player.updateMany({where:{clubId,isStarter:true,id:{notIn:starters}},data:{isStarter:false}});
       await tx.player.updateMany({where:{clubId,id:{in:starters}},data:{isStarter:true}});

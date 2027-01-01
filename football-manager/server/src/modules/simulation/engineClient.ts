@@ -33,6 +33,8 @@ export function deriveDeterministicSeed(...parts: number[]): number {
 
 /** Jugador tal como lo consume el motor (atributos FDF + estado). */
 export interface EnginePlayer {
+  assignedMismatch?: boolean;
+  tacticalRole?: string | null;
   id?: string | number;
   name: string;
   position: string;

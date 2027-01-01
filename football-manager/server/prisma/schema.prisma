@@ -502,6 +502,7 @@ model Matchday {
 // ─── Matches ─────────────────────────────────────────────────────────────────
 
 model Match {
+  boards MatchBoard[]
   id         Int       @id @default(autoincrement())
   matchdayId Int?
   // AUDIT H-29: matchdayId es opcional (partidos de copa sin jornada). Al borrar
@@ -1973,4 +1974,14 @@ model PlayerSpecialInspection {
   createdAt  DateTime @default(now())
   @@index([playerId])
   @@index([clubId, turn])
+}
+
+model MatchBoard {
+  matchId Int
+  clubId Int
+  managerId Int
+  formation String
+  assignments String
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  @@id([matchId, clubId])
 }
