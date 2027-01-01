@@ -57,7 +57,7 @@ export function assignBoard(roster:EnginePlayer[],board:MatchBoard|undefined,for
         p[bonus[0]]+=amount; p[malus[0]]-=amount;
       }
     }
-    p.assignedMismatch=i!==0 && isDetailedPosition(natural) && !exact;
+    p.assignedMismatch=i!==0 && (isDetailedPosition(natural) ? !exact : p.position!==macroOf(target));
     p.position=macroOf(target);
     p.detailedPosition=target;
     p.tacticalRole=role;

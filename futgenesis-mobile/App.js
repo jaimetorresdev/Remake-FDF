@@ -5,9 +5,11 @@ import * as vault from 'expo-secure-store';
 import {session} from './session.mjs';
 
 import Team from './Team';
+import Report from './Report';
 const origin = process.env.EXPO_PUBLIC_API_ORIGIN;
 const key = 'futgenesis.v1';
 function Manager() {
+  const [report,setReport]=useState(null);
   const [team,setTeam] = useState(null);
   const [notice,setNotice] = useState("");
   const [profile,setProfile] = useState(null);
@@ -26,7 +28,7 @@ function Manager() {
     <Text style={{fontWeight:'800',color:minor?'white':'#051e19'}}>{label}</Text></Pressable>;
   async function reset() {
     await vault.deleteItemAsync(key);
-    setForm({}); setTeam(null); setProfile(null); setClubs([]);
+    setForm({}); setReport(null); setTeam(null); setProfile(null); setClubs([]);
   }
   async function run(action) {
     if(lock.current) return;
@@ -51,6 +53,8 @@ function Manager() {
         await api.choose(token,action,(form.country||'').trim(),(form.personality||'').trim());
         setForm({});
       }
+      if(action?.reportId) {setReport(await api.report(token,action.reportId));return;}
+      setReport(null);
       if(action?.starters) await api.saveLineup(token,action);
       const user=await api.me(token);
       setProfile(user);
@@ -96,7 +100,7 @@ function Manager() {
       </>:<>
         <Text style={s.text}>{m?.name} · Prestigio {m?.prestige}</Text>
         {m?.clubId?<>{!!notice&&<Text style={s.brand}>{notice}</Text>}
-          {team&&<Team data={team} busy={busy} save={run}/>}</>:<>
+          {report?<Report data={report} close={()=>setReport(null)}/>:team&&<Team data={team} busy={busy} save={run}/>}</>:<>
           {field('country','Nacionalidad')}{field('personality','Personalidad permanente')}
           {!busy&&!error&&!clubs.length&&<Text style={s.text}>Sin vacantes disponibles.</Text>}
           {clubs.map(c=><View key={c.id} style={s.card}>

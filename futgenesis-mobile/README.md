@@ -17,3 +17,6 @@ En el motor principal las sustituciones programadas surten efecto después de la
 
 ## Posiciones y roles
 La pizarra usa el catálogo de puestos del servidor. Pulsa dos puestos de campo para intercambiarlos. Selecciona un puesto para elegir un rol compatible. Los roles modifican dos atributos efectivos en direcciones opuestas hasta cuatro puntos, sin modificar la ficha del jugador. Son parámetros iniciales sujetos a calibración. El motor usa la asignación del partido si el once completo sigue disponible; ante bajas o cambio de entrenador vuelve a la selección general. Un suplente conserva su posición natural al entrar. La migración MatchBoard es aditiva y debe aplicarse antes de arrancar la API nueva.
+
+## Partidos
+El listado muestra los últimos diez partidos propios sin adelantar el resultado. Abrir la crónica registra el partido como visto y permite avanzar jugada a jugada hasta el resumen. Si el servidor archivó la cronología, muestra el marcador y estadísticas disponibles. No reconstruye un partido desde una semilla ni expone campos internos.

@@ -947,11 +947,11 @@ export async function prepareMatchSimulation(matchId: number, options: SimulateM
   const homeRoster = buildRoster(match.homeClub.players, homeStarterIds, activeState?.inGameDate);
   const awayRoster = buildRoster(match.awayClub.players, awayStarterIds, activeState?.inGameDate);
   if (!homeOnVacation && match.homeClub.manager) {
-    assignBoard(homeRoster,match.boards.find(b=>b.clubId===match.homeClubId &&
+    assignBoard(homeRoster,match.boards?.find(b=>b.clubId===match.homeClubId &&
       b.managerId===match.homeClub.manager?.id),finalHomeFormation);
   }
   if (!awayOnVacation && match.awayClub.manager) {
-    assignBoard(awayRoster,match.boards.find(b=>b.clubId===match.awayClubId &&
+    assignBoard(awayRoster,match.boards?.find(b=>b.clubId===match.awayClubId &&
       b.managerId===match.awayClub.manager?.id),finalAwayFormation);
   }
   const homePlaybookBonus = storedInputs?.homePlaybookBonus ?? playbookProfileBonus(

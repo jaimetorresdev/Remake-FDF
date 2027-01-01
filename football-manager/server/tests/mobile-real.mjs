@@ -120,7 +120,22 @@ try {
   assert.equal(updated.awayTempo,70);
   assert.equal(updated.awaySubsLogic,legacy);
   assert.equal(updated.homePressing,75);
-  await db.match.update({where,data:{status:'played'}});
+  await assert.rejects(api.report(token,plan.matchId),{status:404});
+  const third=await db.club.create({data:{name:name+'C',shortName:'FC2',city:'Monte',country:'ES'}});
+  const hidden=await db.match.create({data:{homeClubId:rival.id,awayClubId:third.id,status:'played'}});
+  await assert.rejects(api.report(token,hidden.id),{status:404});
+  await db.match.update({where,data:{status:'played',homeGoals:2,awayGoals:1,playedAt:new Date(),
+    homeStatsJson:JSON.stringify({shots:9,private:'rival',timeline:[{minute:12,phase:'gol',text:'Gol',team:'home',secret:'x'}]}),
+    awayStatsJson:JSON.stringify({shots:4})}});
+  const recent=(await api.team(token)).recent;
+  assert.ok(recent.some(m=>m.id===plan.matchId));
+  assert.equal(recent[0].homeGoals,undefined);
+  const report=await api.report(token,plan.matchId);
+  assert.equal(report.homeGoals,2);
+  assert.deepEqual(report.homeStats,{shots:9});
+  assert.deepEqual(report.timeline,[{minute:12,phase:'gol',text:'Gol',team:'home'}]);
+  assert.equal(await db.matchSeen.count({where:{matchId:plan.matchId}}),1);
+  console.log('OK crónica privada, revelación explícita y marcador persistido');
   await assert.rejects(submit({...away,tempo:70}),{status:409});
   console.log('OK pizarra local y visitante, reglas, privacidad y versión anterior');
 } finally {

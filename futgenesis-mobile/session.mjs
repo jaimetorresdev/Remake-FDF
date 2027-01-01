@@ -21,6 +21,7 @@ export function session(origin, saveToken, send = fetch) {
   }
   return {
     team(token) { return request("mobile/team", token); },
+    report(token,matchId) { return request("mobile/report",token,{matchId}); },
     saveLineup(token, data) { return request("mobile/lineup", token, data); },
     async register(username, email, password) {
       return persist(await request("auth/register", null, { username, email, password }));

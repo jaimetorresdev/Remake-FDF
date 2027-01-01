@@ -19,8 +19,18 @@ export default function Team({data,busy,save}) {
       <Text style={s.label}>{item}</Text>
     </Pressable>)}</View>;
   return <>
-    {options(['Club','Plantilla','Once','Pizarra'],tab,setTab)}
-    {tab==='Pizarra'?(match?<Board match={match} plan={plan} setPlan={setPlan} chosen={chosen}
+    {options(['Club','Plantilla','Once','Pizarra','Partidos'],tab,setTab)}
+    {tab==='Partidos'?<>
+      <Text style={s.kicker}>ÚLTIMOS PARTIDOS</Text>
+      {!data.recent?.length&&<Text style={s.label}>Todavía no hay resultados.</Text>}
+      {data.recent?.map(m=><View key={m.id} style={s.card}>
+        <Text style={s.label}>{m.homeClub.name} – {m.awayClub.name}</Text>
+        <Text style={s.meta}>{m.matchday?.competition.name??'Partido'} · {m.matchday?.number??'–'}</Text>
+        <Pressable disabled={busy} style={s.pill} onPress={()=>save({reportId:m.id})}>
+          <Text style={s.label}>Ver partido</Text>
+        </Pressable>
+      </View>)}
+    </>:tab==='Pizarra'?(match?<Board match={match} plan={plan} setPlan={setPlan} chosen={chosen}
       players={players} valid={valid} busy={busy||game.isLocked}
       save={edited=>save({clubId:club.id,gameId:game.id,turn:game.turn,previous,starters:ids,plan:edited})}/>:
       <Text style={s.label}>Sin partido de liga programado.</Text>):tab==='Club'?<>

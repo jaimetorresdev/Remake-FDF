@@ -82,7 +82,13 @@ export async function mobileRoutes(app: FastifyInstance) {
         include:{boards:{where:{clubId:club.id,managerId}},homeClub:{select:{id:true,name:true}},awayClub:{select:{name:true}},
           matchday:{select:{number:true,competition:{select:{name:true}}}}},
       });
-      return { club,game,match:match && {
+      const recent = await tx.match.findMany({
+        where:{status:'played',OR:[{homeClubId:club.id},{awayClubId:club.id}]},
+        orderBy:[{playedAt:'desc'},{id:'desc'}],take:10,
+        select:{id:true,playedAt:true,homeClub:{select:{name:true}},awayClub:{select:{name:true}},
+          matchday:{select:{number:true,competition:{select:{name:true}}}}},
+      });
+      return { club,game,recent,match:match && {
         homeClub:match.homeClub,awayClub:match.awayClub,matchday:match.matchday,
         plan:ownPlan(match,match.homeClubId===club.id,match.boards[0]),formations,layouts:Object.fromEntries(formations.map(f=>[f,layout(f)])),
       },players:await squad(tx,club.id,game.inGameDate) };
@@ -90,6 +96,41 @@ export async function mobileRoutes(app: FastifyInstance) {
     if (data===null) return reply.code(403).send({error:'Sin club'});
     if (!data) return reply.code(503).send({error:'Sin temporada activa'});
     return data;
+  });
+
+  // Revelación explícita: no incluir el marcador ni instrucciones rivales en el listado.
+  app.post('/report',async(request,reply)=>{
+    const parsed=z.object({matchId:id}).strict().safeParse(request.body);
+    if(!parsed.success) return reply.code(400).send({error:'Partido inválido'});
+    const {userId,managerId}=request.user;
+    const report=await prisma.$transaction(async tx=>{
+      const manager=await tx.manager.findFirst({where:{id:managerId,userId},select:{clubId:true}});
+      if(!manager?.clubId) return null;
+      const match=await tx.match.findFirst({where:{id:parsed.data.matchId,status:'played',
+        OR:[{homeClubId:manager.clubId},{awayClubId:manager.clubId}]},
+        select:{id:true,homeGoals:true,awayGoals:true,homeStatsJson:true,awayStatsJson:true,
+          homeClub:{select:{name:true}},awayClub:{select:{name:true}}}});
+      if(!match) return null;
+      const parse=(raw:string|null):Record<string,unknown>=>{
+        try {const value=JSON.parse(raw??'{}');return value && typeof value==='object'&&!Array.isArray(value)?value:{}} catch{return {}}
+      };
+      const home=parse(match.homeStatsJson),away=parse(match.awayStatsJson);
+      const raw=home.timeline??home.replay;
+      const timeline=Array.isArray(raw)?raw.filter(e=>e && typeof e.minute==='number' && e.phase!=='ajuste_tactico' &&
+        e.minute>=0&&e.minute<=150&&typeof e.text==='string'&&typeof e.phase==='string')
+        .slice(0,2000).map(e=>({minute:e.minute,phase:e.phase,text:e.text.slice(0,500),
+          team:e.team==='home'||e.team==='away'?e.team:null})).sort((a,b)=>a.minute-b.minute):[];
+      const stats=(raw:Record<string,unknown>)=>Object.fromEntries(
+        ['possession','shots','shotsOnTarget','corners','fouls','yellowCards','redCards'].flatMap(k=>
+          typeof raw[k]==='number'&&Number.isFinite(raw[k])?[[k,raw[k]]]:[]));
+      await tx.matchSeen.upsert({where:{matchId_userId:{matchId:match.id,userId}},
+        create:{matchId:match.id,userId},update:{}});
+      return {id:match.id,homeClub:match.homeClub,awayClub:match.awayClub,
+        homeGoals:match.homeGoals,awayGoals:match.awayGoals,
+        homeStats:stats(home),awayStats:stats(away),timeline};
+    });
+    if(!report) return reply.code(404).send({error:'Partido no disponible'});
+    return report;
   });
 
   app.post('/lineup',async (request,reply) => {
