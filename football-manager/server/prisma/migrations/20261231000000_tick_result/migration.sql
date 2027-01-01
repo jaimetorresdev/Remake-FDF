@@ -1,0 +1,1 @@
+ALTER TABLE "TickStep" ADD COLUMN IF NOT EXISTS "resultJson" TEXT;

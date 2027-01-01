@@ -449,10 +449,10 @@ def _select_xi(players: list[Any]) -> list[Any]:
         return []
 
     # Un portero real disponible nunca puede caerse por el corte de los once.
-    # Si hay varios, juega el de mayor atributo de portería; el resto no ocupa
+    # Respetar al titular disponible. A igualdad se prioriza portería. El resto no ocupa
     # plazas de campo salvo que la plantilla no tenga diez jugadores de campo.
     gks = sorted([p for p in ordered if _pos(p) == "POR"],
-                 key=lambda p: (_attr(p, "goalkeeping"), _overall(p)),
+                 key=lambda p: (_truthy_starter(p), _attr(p, "goalkeeping"), _overall(p)),
                  reverse=True)
     outfield = [p for p in ordered if _pos(p) != "POR"]
     if gks and len(outfield) >= 10:
@@ -597,6 +597,14 @@ def _skill_avg(p: Optional[Any], keys: tuple[str, ...], default: float = 50.0) -
     return _mean([_attr(p, k) for k in keys], default) if p is not None else default
 
 
+def tactical_budget(tactic: Any) -> tuple[float, float]:
+    """Esfuerzo compartido: pedir 100/100 equivale a 50/50, sin ventaja gratuita."""
+    c = _clamp(_attr(tactic, "construction", 50))
+    d = _clamp(_attr(tactic, "destruction", 50))
+    scale = 100.0 / max(100.0, c + d)
+    return c * scale, d * scale
+
+
 def _build_profile(players: list[Any], tactic: Any, is_home: bool,
                    pos_bonus: Optional[dict] = None) -> _Profile:
     xi = _select_xi(players)
@@ -612,8 +620,7 @@ def _build_profile(players: list[Any], tactic: Any, is_home: bool,
 
     form = tactic.get("formation") if isinstance(tactic, dict) else getattr(tactic, "formation", "4-4-2")
     form_att, form_def = FORMATION_MODIFIERS.get(form, (0.0, 0.0))
-    construction = _attr(tactic, "construction", 50)
-    destruction  = _attr(tactic, "destruction", 50)
+    construction, destruction = tactical_budget(tactic)
 
     # Palancas avanzadas como desviación respecto a 50 (neutro = 0 ⇒ sin efecto).
     press_d = (_attr(tactic, "pressing", 50) - 50) / 50.0     # -1..1
@@ -675,8 +682,8 @@ def _build_profile(players: list[Any], tactic: Any, is_home: bool,
     marking_mid = -0.5 if individual_marking else 0.0
     marking_fatigue = 0.04 if individual_marking else 0.0
 
-    tac_att = ment_d * 6.0 + tempo_d * 2.0 + width_d * 1.5 + set_piece_d * 1.2
-    tac_def = press_d * 5.0 - ment_d * 5.0 + marking_def
+    tac_att = ment_d * 6.0 + tempo_d * 2.0 + width_d * 1.5 + set_piece_d * 1.2 - press_d * 3.0
+    tac_def = press_d * 5.0 - ment_d * 5.0 + marking_def - tempo_d * 3.0 - width_d * 2.0
 
     attack = _clamp(
         _clamp(0.55 * build + 0.45 * finish + form_att + construction / 10
@@ -809,6 +816,14 @@ class _Ratings:
         self.xg: dict[str, float] = {_rkey(p): 0.0 for p in xi}
         self.stat: dict[str, dict] = {_rkey(p): {k: 0 for k in _STAT_KEYS} for p in xi}
         self.bonus: dict[str, float] = {_rkey(p): 0.0 for p in xi}   # tarjetas / resultado
+
+    def enter(self, player: Any) -> None:
+        key = _rkey(player)
+        self.xi = [*self.xi, player]
+        self._key_by_name[_name(player)] = key
+        self.goals[key] = self.assists[key] = 0
+        self.bonus[key] = self.xg[key] = 0.0
+        self.stat[key] = {k: 0 for k in _STAT_KEYS}
 
     def _k(self, name: str) -> Optional[str]:
         if name in self.stat:                  # ya es una clave (id o nombre único)
@@ -1444,7 +1459,8 @@ def _resolve_match_fdf(home: _Profile, away: _Profile, home_plays: int, away_pla
 
 
 def _discipline(prof: _Profile, team: str, rng: random.Random, frng: random.Random,
-                events: list[dict], timeline: list[dict], rt: _Ratings) -> tuple[int, int]:
+                events: list[dict], timeline: list[dict], rt: _Ratings,
+                replacements: Optional[list[dict]] = None) -> tuple[int, int]:
     discipline_bias = (50.0 - prof.discipline) / 50.0
     fouls = int(_clamp(round(rng.randint(FOULS_MIN, FOULS_MAX) + discipline_bias * 3),
                        FOULS_MIN - 3, FOULS_MAX + 3))
@@ -1455,9 +1471,12 @@ def _discipline(prof: _Profile, team: str, rng: random.Random, frng: random.Rand
         if rng.random() < yellow_rate:               # rng PRINCIPAL (calibración)
             yellows += 1
             culprit = _pick(xi, frng)
+            minute = _minute(frng)
+            for sub in replacements or ():
+                if _pid(culprit) == sub["out"]["playerId"] and minute > sub["minute"]:
+                    culprit = next(p for p in rt.xi if _pid(p) == sub["in"]["playerId"])
             name = _name(culprit)
             rt.add(name, -0.3)
-            minute = _minute(frng)
             events.append({"minute": minute, "type": "yellow", "team": team,
                            "description": f"🟨 Amarilla a {name}", "playerName": name,
                            "playerId": _pid(culprit)})
@@ -1869,15 +1888,102 @@ def simulate(home_team: Any, away_team: Any, seed: Optional[int] = None,
         return sorted(min(hi, max(lo, _minute(frng))) if hi == 90 else frng.randint(lo, hi)
                       for _ in range(n))
 
+    # Conservar titulares y banquillo originales para el acta y los cambios automáticos.
+    original_home, original_away = home, away
+    live = {"home": ([], [], set()), "away": ([], [], set())}
+    pending = {}
+    if engine == "fdf":
+        for side, tac in (("home", home_tac), ("away", away_tac)):
+            rules = _opt(tac, "subsLogic")
+            if not isinstance(rules, list):
+                continue
+            for rule in rules[:MAX_SUBS]:
+                if not isinstance(rule, dict) or not rule.get("inId") or not rule.get("outId"):
+                    continue
+                try:
+                    lo = max(1, min(90, int(rule.get("fromMin", 1))))
+                    hi = max(lo, min(90, int(rule.get("toMin", 90))))
+                except (ValueError, TypeError):
+                    continue
+                for m in range(lo, hi + 1):
+                    pending.setdefault(m, []).append((side, rule))
+
+    home_players, away_players = _players(home_team), _players(away_team)
+    home_state, away_state = home_tac, away_tac
+
+    def _after_minute(minute: int) -> None:
+        nonlocal home, away, home_players, away_players
+        for side, rule in pending.get(minute, []):
+            prof, rt = (home, home_rt) if side == "home" else (away, away_rt)
+            original = original_home if side == "home" else original_away
+            log, taken, departed = live[side]
+            if len(log) >= MAX_SUBS:
+                continue
+            out_id, in_id = str(rule["outId"]), str(rule["inId"])
+            if any(s["out"]["playerId"] == out_id or s["in"]["playerId"] == in_id for s in log):
+                continue
+            if not _score_condition_ok(str(rule.get("condition") or "any"), side, events, minute):
+                continue
+            outgoing = next((p for p in prof.xi if _pid(p) == out_id), None)
+            incoming = next((p for p in original.bench if _pid(p) == in_id and _is_eligible(p)), None)
+            if outgoing is None or incoming is None:
+                continue
+            if any(e.get("type") == "red" and e.get("team") == side and e.get("playerId") == out_id
+                   and e["minute"] <= minute for e in events):
+                continue
+            log.append({"team": side, "minute": minute, "reason": "tactic",
+                        "out": {"playerId": out_id, "playerName": _name(outgoing)},
+                        "in": {"playerId": in_id, "playerName": _name(incoming)}})
+            taken.append(incoming)
+            departed.add(_name(outgoing))
+            rt.enter(incoming)
+            # La roja futura ya sorteada corresponde al ocupante del puesto.
+            for card in events:
+                if card.get("type") == "red" and card["team"] == side and card.get("playerId") == out_id:
+                    rt.add(_rkey(outgoing), 1.2)
+                    rt.add(_rkey(incoming), -1.2)
+                    card.update(playerId=in_id, playerName=_name(incoming),
+                                description=f"🟥 Expulsado {_name(incoming)}")
+                    for item in timeline:
+                        if (item["team"] == side and item["minute"] == card["minute"]
+                                and item.get("playerId") == out_id and item["text"].startswith("🟥")):
+                            item.update(playerId=in_id, text=f"🟥 Expulsado {_name(incoming)}.")
+            active = [incoming if p is outgoing else p for p in prof.xi]
+            if side == "home":
+                home_players = active
+            else:
+                away_players = active
+            home, away = _build_match_profiles(home_players, away_players, home_state, away_state, home_bonus)
+            if home_red_minute is not None:
+                _apply_red_card_penalty(home, home_red_minute)
+            if away_red_minute is not None:
+                _apply_red_card_penalty(away, away_red_minute)
+
     def _resolve_both(h: _Profile, a: _Profile, h_plays: int, a_plays: int,
                       sched_h: list[int], sched_a: list[int],
                       hz: Optional[dict], az: Optional[dict],
                       hr: Optional[dict], ar: Optional[dict],
                       hlw: tuple[float, float, float], alw: tuple[float, float, float],
-                      start_hg: int = 0, start_ag: int = 0) -> tuple[int, int, int, int, int, int]:
+                      start_hg: int = 0, start_ag: int = 0, segment: tuple[int, int] = (1, 90)) -> tuple[int, int, int, int, int, int]:
         """Resuelve ambos equipos con el motor activo. FDF cronológico (marcador
         vivo); legacy por lotes (home y luego away). Devuelve (hg, ag, hs, hsot, as, asot)."""
         if engine == "fdf":
+            if pending and segment[0] <= 90:
+                # Cortar únicamente el calendario ya sorteado. No volver a sortear
+                # jugadas ni consumir azar por cambios que nunca se ejecutan.
+                totals = [0] * 6
+                lo, end = segment
+                for hi in sorted({m for m in pending if lo <= m <= end} | {end}):
+                    sh = [m for m in sched_h if lo <= m <= hi]
+                    sa = [m for m in sched_a if lo <= m <= hi]
+                    if sh or sa:
+                        chunk = _resolve_match_fdf(home, away, len(sh), len(sa), rng, frng,
+                            events, timeline, home_rt, away_rt, sh, sa, weather_acc, temp_pen,
+                            hz, az, hr, ar, hlw, alw, start_hg + totals[0], start_ag + totals[1])
+                        totals = [v + delta for v, delta in zip(totals, chunk)]
+                    _after_minute(hi)
+                    lo = hi + 1
+                return tuple(totals)
             return _resolve_match_fdf(h, a, h_plays, a_plays, rng, frng, events, timeline,
                                       home_rt, away_rt, sched_h, sched_a, weather_acc, temp_pen,
                                       hz, az, hr, ar, hlw, alw, start_hg, start_ag)
@@ -1968,7 +2074,7 @@ def simulate(home_team: Any, away_team: Any, seed: Optional[int] = None,
                 home, away, h_segment_plays, a_segment_plays,
                 _schedule(h_segment_plays, lo, hi), _schedule(a_segment_plays, lo, hi),
                 h_zones, a_zones, h_reinf, a_reinf, h_lane_w, a_lane_w,
-                start_hg=hg, start_ag=ag,
+                start_hg=hg, start_ag=ag, segment=(lo, hi),
             )
             hg += rhg; h_shots += rhs; h_sot += rhsot
             ag += rag; a_shots += ras; a_sot += rasot
@@ -2001,8 +2107,14 @@ def simulate(home_team: Any, away_team: Any, seed: Optional[int] = None,
             home, away, home_plays, away_plays, _schedule(home_plays), _schedule(away_plays),
             h_zones, a_zones, h_reinf, a_reinf, h_lane_w, a_lane_w)
 
-    h_fouls, h_yellows = _discipline(home, "home", rng, frng, events, timeline, home_rt)
-    a_fouls, a_yellows = _discipline(away, "away", rng, frng, events, timeline, away_rt)
+    # Las jugadas futuras no deben reescribir faltas y amarillas anteriores.
+    # El sorteo se vincula al puesto inicial y se atribuye al ocupante del minuto.
+    card_rng = random.Random(None if seed is None else seed ^ 0xC4A7D) if engine == "fdf" else rng
+    card_detail = random.Random(None if seed is None else seed ^ 0xDA771) if engine == "fdf" else frng
+    h_fouls, h_yellows = _discipline(original_home if engine == "fdf" else home, "home",
+        card_rng, card_detail, events, timeline, home_rt, live["home"][0])
+    a_fouls, a_yellows = _discipline(original_away if engine == "fdf" else away, "away",
+        card_rng, card_detail, events, timeline, away_rt, live["away"][0])
 
     # ─── Eliminatoria: prórroga + penaltis si sigue el empate ─────────────────
     decided_by = "regular"
@@ -2018,7 +2130,7 @@ def simulate(home_team: Any, away_team: Any, seed: Optional[int] = None,
             sorted(frng.randint(91, 120) for _ in range(et_home_plays)),
             sorted(frng.randint(91, 120) for _ in range(et_away_plays)),
             h_zones, a_zones, h_reinf, a_reinf, h_lane_w, a_lane_w,
-            start_hg=hg, start_ag=ag)
+            start_hg=hg, start_ag=ag, segment=(91, 120))
         hg += ehg; ag += eag
         h_shots += ehs; h_sot += ehsot
         a_shots += eas; a_sot += easot
@@ -2069,10 +2181,14 @@ def simulate(home_team: Any, away_team: Any, seed: Optional[int] = None,
 
     # R4 · Sustituciones PROGRAMADAS (Tactic.subsLogic) — deterministas, con
     # prioridad sobre los cambios automáticos. Sin reglas → neutro absoluto.
-    h_prog, h_taken, h_out = _programmed_subs(home, "home", _opt(home_tac, "subsLogic"),
-                                              events, final_min)
-    a_prog, a_taken, a_out = _programmed_subs(away, "away", _opt(away_tac, "subsLogic"),
-                                              events, final_min)
+    if engine == "fdf":
+        h_prog, h_taken, h_out = live["home"]
+        a_prog, a_taken, a_out = live["away"]
+    else:
+        h_prog, h_taken, h_out = _programmed_subs(home, "home", _opt(home_tac, "subsLogic"),
+                                                  events, final_min)
+        a_prog, a_taken, a_out = _programmed_subs(away, "away", _opt(away_tac, "subsLogic"),
+                                                  events, final_min)
     for s in h_prog + a_prog:
         timeline.append({"minute": s["minute"], "phase": "cambio", "team": s["team"],
                          "zone": "med", "playerId": s["in"]["playerId"],
@@ -2081,17 +2197,23 @@ def simulate(home_team: Any, away_team: Any, seed: Optional[int] = None,
     # Lesiones y cambios — rng DERIVADO (no perturba el flujo del partido).
     inj_seed = None if seed is None else (seed ^ 0x5DEECE66D) & 0xFFFFFFFFFFFF
     irng = random.Random(inj_seed)
-    h_inj, h_subs = _injuries_and_subs(home, "home", irng, h_taken, h_out)
-    a_inj, a_subs = _injuries_and_subs(away, "away", irng, a_taken, a_out)
+    h_inj, h_subs = _injuries_and_subs(original_home, "home", irng, h_taken, h_out)
+    a_inj, a_subs = _injuries_and_subs(original_away, "away", irng, a_taken, a_out)
     injuries = h_inj + a_inj
+    for injury in injuries:
+        for sub in live[injury["team"]][0]:
+            if injury["playerId"] == sub["out"]["playerId"] and injury["minute"] > sub["minute"]:
+                injury.update(sub["in"])
     substitutions = sorted(h_prog + a_prog + h_subs + a_subs, key=lambda s: s["minute"])
 
     # R4 · Minutos jugados reflejados en los ratings: el que sale juega hasta su
     # minuto; el que entra aparece en ratings con los minutos restantes.
-    for team_subs, ratings, prof in ((  [s for s in substitutions if s["team"] == "home"], home_ratings, home),
-                                     (  [s for s in substitutions if s["team"] == "away"], away_ratings, away)):
+    for team_subs, ratings, prof in ((  [s for s in substitutions if s["team"] == "home"], home_ratings, original_home),
+                                     (  [s for s in substitutions if s["team"] == "away"], away_ratings, original_away)):
         for r in ratings:
-            r["minutes"] = final_min
+            arrival = next((sub["minute"] for sub in team_subs if sub["in"]["playerId"] is not None
+                            and sub["in"]["playerId"] == r.get("playerId")), 0)
+            r["minutes"] = final_min - arrival
         for s in team_subs:
             for r in ratings:
                 same_id = s["out"]["playerId"] is not None and r.get("playerId") == s["out"]["playerId"]

@@ -23,7 +23,7 @@ export function initCron(log?: FastifyBaseLogger) {
     return;
   }
 
-  const runTick = async (slot: 'T1' | 'T2') => {
+  const runTick = async (slot: string) => {
     const started = Date.now();
     try {
       // Z3 · 7.3: con TICK_QUEUE=on el cron interno ENCOLA en el pipeline
@@ -40,7 +40,7 @@ export function initCron(log?: FastifyBaseLogger) {
         return;
       }
       tickLog.info({ slot }, 'Automated tick started');
-      await gameService.processTick();
+      await gameService.processTick(true);
       tickLog.info({ slot, durationMs: Date.now() - started }, 'Automated tick completed');
     } catch (err) {
       tickLog.error({ slot, durationMs: Date.now() - started, err }, 'Automated tick failed');
@@ -67,14 +67,14 @@ export function initCron(log?: FastifyBaseLogger) {
     }
     activeCrons = crons;
     tasks = crons.map((expr, index) => {
-      return cron.schedule(expr, () => runTick(index === 0 ? 'T1' : 'T2'), {
+      return cron.schedule(expr, () => runTick('T' + (index + 1)), {
         timezone: process.env.TZ || 'Europe/Madrid',
         noOverlap: true,
       });
     });
     tickLog.info({ crons, tz: process.env.TZ || 'Europe/Madrid' }, 'Tick cron scheduler refreshed');
 
-    gameService.updateNextTickTime().catch((err) => {
+    gameService.updateNextTickTime(true).catch((err) => {
       tickLog.warn({ err }, 'Could not set initial nextTickAt');
     });
   };

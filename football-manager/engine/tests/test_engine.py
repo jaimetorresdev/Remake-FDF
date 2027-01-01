@@ -868,3 +868,12 @@ def test_n3_3_marcador_coincide_con_eventos():
         hg = sum(1 for e in r["events"] if e["type"] == "goal" and e["team"] == "home")
         ag = sum(1 for e in r["events"] if e["type"] == "goal" and e["team"] == "away")
         assert hg == r["homeGoals"] and ag == r["awayGoals"]
+
+
+def test_respeta_portero_elegido_salvo_baja():
+    starter = dict(position="POR", goalkeeping=55, isStarter=True)
+    backup = dict(position="POR", goalkeeping=98, isStarter=False)
+    team = [backup, starter] + [dict(position="DEF", isStarter=True) for _ in range(10)]
+    assert _select_xi(team)[0] is starter
+    starter["injured"] = True
+    assert _select_xi(team)[0] is backup

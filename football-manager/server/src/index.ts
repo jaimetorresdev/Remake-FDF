@@ -14,6 +14,7 @@ import { env, corsOriginResolver } from './config/env';
 import prisma from './db/prisma';
 import { authRoutes }       from './modules/auth/auth.routes';
 import { accountRoutes }    from './modules/auth/account.routes';
+import { mobileRoutes } from './modules/mobile/mobile.routes';
 import { clubRoutes }       from './modules/club/club.routes';
 import { playersRoutes }    from './modules/players/players.routes';
 import { gameRoutes }       from './modules/game/game.routes';
@@ -219,6 +220,7 @@ async function bootstrap() {
   await app.register(accountRoutes,    { prefix: '/api/account' });
   await app.register(realtimeRoutes,   { prefix: '/ws' });
   await app.register(onboardingRoutes, { prefix: '/api/onboarding' });
+  await app.register(mobileRoutes, { prefix: '/api/mobile' });
   await app.register(clubRoutes,       { prefix: '/api/club' });
   await app.register(playersRoutes,    { prefix: '/api/players' });
   await app.register(tacticsRoutes,    { prefix: '/api/tactics' });

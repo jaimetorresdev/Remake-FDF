@@ -1,0 +1,20 @@
+formation,style,score_share,goals_per_match,draw_rate
+4-4-2,neutral,0.4817,1.9717,0.3200
+4-4-2,presion,0.5383,2.0850,0.3333
+4-4-2,bloque,0.4183,1.8567,0.3367
+4-3-3,neutral,0.5133,2.3250,0.3700
+4-3-3,presion,0.5725,2.4050,0.3117
+4-3-3,bloque,0.4650,2.1800,0.3867
+3-5-2,neutral,0.4683,2.0250,0.3433
+3-5-2,presion,0.5583,2.1567,0.3600
+3-5-2,bloque,0.4400,1.9100,0.3600
+5-3-2,neutral,0.4492,1.6833,0.3250
+5-3-2,presion,0.5442,1.8000,0.3050
+5-3-2,bloque,0.4333,1.6267,0.3233
+4-2-3-1,neutral,0.5192,2.1317,0.3417
+4-2-3-1,presion,0.6000,2.2183,0.2933
+4-2-3-1,bloque,0.4983,2.0517,0.3200
+strength_delta=0: score_share=0.5000, goals=2.2000, draws=0.4500
+strength_delta=5: score_share=0.8750, goals=2.2750, draws=0.1000
+strength_delta=10: score_share=0.9750, goals=2.9000, draws=0.0500
+matches=9120

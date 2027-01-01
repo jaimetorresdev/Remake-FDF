@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Futgenesis",
+    "slug": "futgenesis-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "plugins": ["expo-secure-store"],
+    "android": { "package": "com.futgenesis.manager" },
+    "ios": { "bundleIdentifier": "com.futgenesis.manager" }
+  }
+}

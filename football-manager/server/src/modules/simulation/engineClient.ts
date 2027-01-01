@@ -33,6 +33,8 @@ export function deriveDeterministicSeed(...parts: number[]): number {
 
 /** Jugador tal como lo consume el motor (atributos FDF + estado). */
 export interface EnginePlayer {
+  assignedMismatch?: boolean;
+  tacticalRole?: string | null;
   id?: string | number;
   name: string;
   position: string;
@@ -154,6 +156,7 @@ export interface EngineResult extends SimulationResult {
 }
 
 export interface EngineOptions {
+  requirePython?: boolean;
   knockout?: boolean;
   weatherCondition?: string;
   temperature?: number;
@@ -223,7 +226,7 @@ export function buildRoster(
     ['PO', 'POR', 'GK'].includes(String(player.position ?? '').toUpperCase());
   const ranked = (items: Array<Record<string, unknown>>) =>
     [...items].sort((a, b) => playerScore(b) - playerScore(a) || Number(a.id ?? 0) - Number(b.id ?? 0));
-  const gk = ranked(eligible.filter(isGk))[0];
+  const gk = ranked(preferred.filter(isGk))[0] ?? ranked(eligible.filter(isGk))[0];
   const preferredOutfield = preferred.filter(player => !isGk(player));
   const preferredSet = new Set(preferredOutfield);
   const remainingOutfield = ranked(eligible.filter(player => !isGk(player) && !preferredSet.has(player)));
@@ -889,6 +892,7 @@ export async function simulateGame(
     }
   }
 
+  if (options.requirePython) throw new Error("Motor oficial Python no disponible");
   // R7: el fallback TS recibe las MISMAS palancas ambientales que el motor
   // Python (asistencia/estimulados/temperatura) — una jornada que mezcle
   // motores ya no diverge en silencio en esas variables.

@@ -23,6 +23,7 @@
 //   tick:lock        STR   NX+EX — exclusión mutua entre workers
 //   tick:last        HASH  última ejecución (ok/fallo, duración, fecha)
 
+import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -113,12 +114,6 @@ function normalizeJobType(raw: unknown): TickJobType {
 export async function enqueueTick(slot: string, source: TickJob['source'], type: TickJobType = DEFAULT_JOB_TYPE): Promise<TickJob | null> {
   const r = getRedis();
   const day = todayUtc();
-  // Dedupe: el mismo slot del mismo día solo entra una vez (SET NX).
-  const fresh = await r.set(KEY.dedupe(slot, day), '1', 'EX', DEDUPE_TTL_S, 'NX');
-  if (fresh === null) {
-    getLog().warn({ slot, day }, 'Tick duplicado ignorado (dedupe por slot/día)');
-    return null;
-  }
   const job: TickJob = {
     id: `${day}:${slot}`,
     type,
@@ -128,7 +123,13 @@ export async function enqueueTick(slot: string, source: TickJob['source'], type:
     attempts: 0,
     errors: [],
   };
-  await r.lpush(KEY.queue(type), JSON.stringify(job));
+  // Un único comando atómico evita dejar una reserva sin trabajo tras un corte.
+  const added = await r.eval(
+    "if redis.call('exists', KEYS[1]) == 1 then return 0 end " +
+    "redis.call('lpush', KEYS[2], ARGV[1]); redis.call('set', KEYS[1], '1', 'EX', ARGV[2]); return 1",
+    2, KEY.dedupe(slot, day), KEY.queue(type), JSON.stringify(job), String(DEDUPE_TTL_S),
+  );
+  if (!added) return null;
   getLog().info({ jobId: job.id, source, type }, 'Turno encolado');
   return job;
 }
@@ -140,7 +141,7 @@ async function executeTick(job: TickJob): Promise<void> {
     getLog().info({ jobId: job.id }, 'Tick saltado: procesado de turnos en pausa por el admin');
     return; // se considera éxito: el admin pausó conscientemente
   }
-  await gameService.processTick();
+  await gameService.processTick(true);
 }
 
 /** Procesa UN job con lock, reintentos y DLQ. El job ya está en tick:processing. */
@@ -158,7 +159,8 @@ async function processJob(raw: string, queueType: TickJobType): Promise<void> {
   }
 
   // Lock entre workers: si otra réplica está procesando, re-encolamos y esperamos.
-  const locked = await r.set(KEY.lock, job.id, 'EX', LOCK_TTL_S, 'NX');
+  const ownerId = randomUUID();
+  const locked = await r.set(KEY.lock, ownerId, 'EX', LOCK_TTL_S, 'NX');
   if (locked === null) {
     getLog().warn({ jobId: job.id }, 'Otro worker tiene el lock; el job vuelve a la cola');
     await r.lrem(KEY.processing(queueType), 1, raw);
@@ -200,8 +202,8 @@ async function processJob(raw: string, queueType: TickJobType): Promise<void> {
   } finally {
     await r.lrem(KEY.processing(queueType), 1, raw);
     // Libera el lock solo si sigue siendo nuestro (evita soltar el de otro worker).
-    const owner = await r.get(KEY.lock);
-    if (owner === job.id) await r.del(KEY.lock);
+    await r.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
+      1, KEY.lock, ownerId);
   }
 }
 

@@ -156,3 +156,47 @@ def test_plan_condicional_altera_simulacion_posterior():
     plan_signature = (plan["homeStats"]["shots"], plan["homeStats"]["shotsOnTarget"],
                       plan["homeGoals"], len(plan["timeline"]))
     assert plan_signature != base_signature
+
+
+def test_suplente_participa_solo_despues_del_cambio():
+    rule = dict(fromMin=35, toMin=90, condition="any", outId=6, inId=21)
+    before = _team(q=60)
+    after = _team(q=60, subs_logic=[rule])
+    after["players"][12] = _player(21, "MED", q=99, starter=False)
+    away = _team(base_id=100, q=65)
+    changed = False
+    participated = False
+    for seed in range(24):
+        base = simulate(before, away, seed=seed)
+        result = simulate(after, away, seed=seed)
+        if not any(s["reason"] == "tactic" for s in result["substitutions"]):
+            continue
+        def early(r):
+            return [e for e in r["timeline"] if e["minute"] < 35]
+        assert early(result) == early(base)
+        assert not any(e.get("playerId") == "6" and e["minute"] > 35 for e in result["timeline"])
+        assert not any(e.get("playerId") == "21" and e["minute"] < 35 for e in result["timeline"])
+        ratings = {p["playerId"]:p for p in result["homeRatings"]}
+        assert ratings["21"]["minutes"] == 55 and ratings["6"]["minutes"] == 35
+        participated |= ratings["21"]["passes"] + ratings["21"]["shots"] > 0
+        changed |= (base["homeGoals"], base["awayGoals"]) != (result["homeGoals"], result["awayGoals"])
+    assert participated and changed
+
+
+def test_regla_imposible_no_cambia_el_resultado():
+    rule = dict(fromMin=10, toMin=90, condition="any", outId=6, inId=999)
+    away = _team(base_id=100)
+    for seed in range(10):
+        assert simulate(_team(),away,seed=seed) == simulate(_team(subs_logic=[rule]),away,seed=seed)
+
+
+def test_presupuesto_tactico_no_permite_maximizar_ambas_palancas():
+    from app.engine import tactical_budget
+    assert tactical_budget({"construction":100,"destruction":100}) == (50,50)
+    assert tactical_budget({"construction":70,"destruction":30}) == (70,30)
+    assert tactical_budget({"construction":50,"destruction":50}) == (50,50)
+    base=_team()
+    maxed=_team()
+    maxed["tactic"].update(construction=100,destruction=100)
+    for seed in range(10):
+        assert simulate(base,_team(base_id=100),seed=seed)==simulate(maxed,_team(base_id=100),seed=seed)
